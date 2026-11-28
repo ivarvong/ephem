@@ -1,0 +1,53 @@
+# The gate (AGENTS.md): typecheck, lint, format check and tests, on every pull request and every push to main.
+# ship.sh still gates deploys from the commit's own worktree; this runs the same commands on a clean runner.
+name: gate
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6 # uvx runs ruff and shfmt at the versions scripts/format.sh pins
+      - run: pip install pyproj # the geodesic test's reference
+      # DE440 blocks for the testpo sample (data/jpl/README.md: git-ignored, CI fetches them), 8 144 B each by byte range.
+      - uses: actions/cache@v4
+        with:
+          path: data/jpl/blocks
+          key: de440-testpo-${{ hashFiles('data/jpl/testpo_sample.json') }}
+      - name: fetch DE440 testpo blocks
+        run: |
+          mkdir -p data/jpl/blocks
+          python3 - <<'PY'
+          import json, subprocess, os
+          URL = "https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440"
+          REC, JD0 = 8144, 2287184.5
+          rows = json.load(open("data/jpl/testpo_sample.json"))
+          for i in sorted({int((r["jd"] - JD0) // 32) for r in rows}):
+              fn = f"data/jpl/blocks/{i}.bin"
+              if os.path.exists(fn) and os.path.getsize(fn) == REC:
+                  continue
+              a = (2 + i) * REC
+              subprocess.run(["curl", "-fsS", "--retry", "4", "-o", fn, "-r", f"{a}-{a + REC - 1}", URL], check=True)
+              assert os.path.getsize(fn) == REC, fn
+          PY
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
