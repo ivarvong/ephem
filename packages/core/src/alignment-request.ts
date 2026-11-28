@@ -8,6 +8,7 @@ import { RATE_METHOD } from "./position.ts"
 import { REFRACTION_MODEL } from "./sky.ts"
 import { CONTEXT_CONVENTIONS, type Include, contextAt } from "./context.ts"
 import { type Aim, AIM_DEFINITIONS } from "./aim.ts"
+import { AZIMUTH_REF_CONVENTIONS, type AzimuthRef, insertAfter, magneticAzimuth, withMagnetic } from "./magnetic.ts"
 
 export interface AlignmentRequest {
   readonly body: BodyName
@@ -27,6 +28,7 @@ export interface AlignmentRequest {
   readonly observer?: { readonly lat: number; readonly lon: number } | undefined
   readonly include?: ReadonlySet<Include> | undefined // sun, phase: context per track point and per pass
   readonly aim?: Aim | undefined // default center; litCentroid only for the Moon (the caller checks)
+  readonly azimuthRef?: AzimuthRef | undefined // magnetic: azimuthMagnetic per track point and per pass (magnetic.ts)
 }
 
 export const ALIGNMENT_CONVENTIONS = {
@@ -78,8 +80,9 @@ export const alignmentRequest = (src: BlockSource, q: AlignmentRequest) => {
   const aimed = q.aim !== undefined && q.aim !== "center"
   const r = alignment(src, inp),
     inc = q.include ?? new Set<Include>(),
-    ctx = { dut1: q.dut1, temperature: T, pressure: P }
-  const track = r.track.map((p) => ({
+    ctx = { dut1: q.dut1, temperature: T, pressure: P, azimuthRef: q.azimuthRef },
+    magnetic = q.azimuthRef === "magnetic"
+  const track0 = r.track.map((p) => ({
     time: p.time,
     lat: p.lat,
     lon: p.lon,
@@ -100,14 +103,34 @@ export const alignmentRequest = (src: BlockSource, q: AlignmentRequest) => {
     ),
     iterations: p.iterations,
   }))
+  // The body's bearing from each standing point, with the declination at that point (eye's ellipsoid height) and instant.
+  const track = magnetic
+    ? track0.map((p) =>
+        withMagnetic(p, { lat: p.lat, lon: p.lon, heightEllipsoid: p.heightEllipsoid, utcMs: Date.parse(p.time) }),
+      )
+    : track0
   let fromObserver
   if (r.fromObserver && q.observer) {
     const h = observerHeights(q.observer.lat, q.observer.lon, q.height, q.heightRef)
     const geo = { lat: q.observer.lat, lon: q.observer.lon, height: h.heightEllipsoid }
-    const passes = r.fromObserver.passes.map((x) => ({
-      ...x,
-      ...contextAt(src, inc, geo, h.heightMsl, Date.parse(x.time), ctx),
-    }))
+    const azT = r.fromObserver.azimuthToTarget
+    const passes = r.fromObserver.passes.map((x) => {
+      const row = { ...x, ...contextAt(src, inc, geo, h.heightMsl, Date.parse(x.time), ctx) }
+      // at a pass the body's azimuth is azimuthToTarget: its bearing with the declination at the spot, at that instant
+      return magnetic
+        ? insertAfter(
+            row,
+            "time",
+            "azimuthMagnetic",
+            magneticAzimuth(azT, {
+              lat: geo.lat,
+              lon: geo.lon,
+              heightEllipsoid: geo.height,
+              utcMs: Date.parse(x.time),
+            }),
+          )
+        : row
+    })
     fromObserver = {
       ...r.fromObserver,
       passes,
@@ -138,6 +161,11 @@ export const alignmentRequest = (src: BlockSource, q: AlignmentRequest) => {
     conventions: {
       ...ALIGNMENT_CONVENTIONS,
       ...(inc.size ? { include: CONTEXT_CONVENTIONS } : {}),
+      ...(magnetic
+        ? {
+            azimuthRef: `${AZIMUTH_REF_CONVENTIONS} Here: track[].azimuthMagnetic with the declination at that standing point (the eye's ellipsoid height) and instant; fromObserver.passes[].azimuthMagnetic is azimuthToTarget as a bearing from the fixed spot at that pass's instant.`,
+          }
+        : {}),
       ...(q.aim !== undefined ? { aim: { point: q.aim, definition: AIM_DEFINITIONS[q.aim] } } : {}),
       heightRef: oRef,
       targetHeightRef: tRef,

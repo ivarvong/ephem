@@ -35,6 +35,8 @@ export const GOLDEN: Record<string, string> = {
   "crossing.sun.civil": "/v1/crossing?body=sun&altitude=-6&lat=40.7&lon=-74&date=2026-10-28&tz=America/New_York",
   "crossing.moon.apparent":
     "/v1/crossing?body=moon&altitude=0&altitudeType=apparent&lat=51.5&lon=-0.12&start=2026-10-27T00:00:00Z&end=2026-10-30T00:00:00Z",
+  "crossing.moon.magnetic.compact":
+    "/v1/crossing?body=moon&altitude=0&altitudeType=apparent&aim=upper&include=sun&azimuthRef=magnetic&precision=compact&lat=40.7&lon=-74&start=2026-11-21T00:00:00Z&end=2026-11-24T00:00:00Z",
   "crossing.moon.compact":
     "/v1/crossing?body=moon&altitude=0&altitudeType=apparent&aim=upper&include=sun,phase&precision=compact&lat=40.7&lon=-74&start=2026-11-21T00:00:00Z&end=2026-11-24T00:00:00Z",
   "track.nyc": "/v1/track?lat=40.7127&lon=-74.0059&height=-22.6&start=2026-10-27T12:00:00Z&end=2026-10-29T12:00:00Z",

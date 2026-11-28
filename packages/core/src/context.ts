@@ -5,6 +5,7 @@ import { type Geodetic, apparent, frameAt, topocentric } from "./observe.ts"
 import { apparentAltitudeOf, seaDip } from "./horizon.ts"
 import { moonPhase } from "./position.ts"
 import { instant } from "./time.ts"
+import { type AzimuthRef, magneticAzimuth } from "./magnetic.ts"
 
 export type Include = "sun" | "phase"
 export const INCLUDES: ReadonlyArray<Include> = ["sun", "phase"]
@@ -23,12 +24,12 @@ export const contextAt = (
   geo: Geodetic,
   heightMsl: number,
   utcMs: number,
-  o: { dut1?: number | undefined; temperature: number; pressure: number },
+  o: { dut1?: number | undefined; temperature: number; pressure: number; azimuthRef?: AzimuthRef | undefined },
 ) => {
   if (inc.size === 0) return {}
   const t = instant(utcMs, o.dut1 ?? 0),
     out: {
-      sun?: { azimuth: number; altitude: number; apparentAltitude: number | null }
+      sun?: { azimuth: number; azimuthMagnetic?: number | null; altitude: number; apparentAltitude: number | null }
       phase?: ReturnType<typeof moonPhase>
     } = {}
   if (inc.has("sun")) {
@@ -36,6 +37,16 @@ export const contextAt = (
       tp = topocentric(f, apparent(src, f, "sun").v)
     out.sun = {
       azimuth: tp.azimuth,
+      ...(o.azimuthRef === "magnetic"
+        ? {
+            azimuthMagnetic: magneticAzimuth(tp.azimuth, {
+              lat: geo.lat,
+              lon: geo.lon,
+              heightEllipsoid: geo.height,
+              utcMs,
+            }),
+          }
+        : {}),
       altitude: tp.altitude,
       apparentAltitude: apparentAltitudeOf(tp.altitude, o.temperature, o.pressure, -seaDip(heightMsl)),
     }

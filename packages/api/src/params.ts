@@ -39,6 +39,8 @@ export const PARAM_DOCS: Readonly<Record<string, string>> = {
   altitudeType:
     "true (default: vacuum altitude, as twilight thresholds are defined) or apparent (refracted, as /v1/position's apparentAltitude).",
   direction: "rise (upward crossings), set (downward) or either (default).",
+  azimuthRef:
+    "true (default) or magnetic: every azimuth in the answer also comes as azimuthMagnetic, the compass bearing (azimuth − WMM2025 declination at that result's place and time; null in a compass blackout zone). azimuth itself stays true.",
   maxDistanceKm: "Farthest standing point to report, km (0.01 to 200). Default 20.",
   samples: "Points along the sight line, 2 to 1001. Default 101.",
   obstacles:

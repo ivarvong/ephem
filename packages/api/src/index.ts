@@ -71,6 +71,18 @@ export const REFRACTION_FLOOR_DEG = -1.6963
 const Temperature = S.Finite.check(S.isBetween({ minimum: -90, maximum: 60 }))
 const Pressure = S.Finite.check(S.isBetween({ minimum: 0, maximum: 1100 }))
 export const HeightRef = S.Literals(["ellipsoid", "msl"])
+/** azimuthRef=magnetic (position, track, crossing, alignment): every azimuth gets a sibling azimuthMagnetic. */
+export const AzimuthRefParam = S.Literals(["true", "magnetic"])
+const azimuthMagnetic = S.optionalKey(
+  S.NullOr(Degrees).annotate(
+    d0(
+      "With azimuthRef=magnetic: the same direction as a compass bearing = azimuth − the WMM2025 declination at this result's observer and instant, [0, 360); null in a compass blackout zone (conventions.azimuthRef).",
+    ),
+  ),
+)
+const azimuthRefConventions = S.optionalKey(
+  S.String.annotate(d0("With azimuthRef=magnetic: how azimuthMagnetic is defined.")),
+)
 export const Limb = S.Literals(["upper", "center", "lower"])
 export const HorizonParam = S.Union([
   S.Literals(["sea", "geometric"]),
@@ -133,6 +145,7 @@ export const PositionQuery = {
   pressure: optNum(Pressure), // hPa, default 1010
   horizon: S.optionalKey(HorizonParam), // where apparentAltitude stops (becomes null): default sea
   dut1: optNum(Dut1), // s, UT1 − UTC, default 0
+  azimuthRef: S.optionalKey(AzimuthRefParam), // true (default) | magnetic: adds azimuthMagnetic
 }
 
 export const TimeInfo = S.Struct({
@@ -145,6 +158,7 @@ export const TimeInfo = S.Struct({
 export const Observer = S.Struct({ lat: Lat, lon: Lon, height: S.Finite })
 export const BodyPosition = S.Struct({
   azimuth: Degrees, // from north through east, [0, 360)
+  azimuthMagnetic,
   altitude: Degrees, // true (vacuum)
   apparentAltitude: S.NullOr(Degrees).annotate(
     d0(
@@ -194,6 +208,7 @@ export const PositionConventions = S.Struct({
   horizon: HorizonConventions,
   geoid: GeoidConventions,
   rates: S.Struct({ unit: S.Literal("deg/min"), method: S.String }),
+  azimuthRef: azimuthRefConventions,
 })
 export const PositionResponse = S.Struct({
   time: TimeInfo,
@@ -295,6 +310,7 @@ const aimFields = {
 export const IncludeParam = S.String.check(S.isPattern(/^(sun|phase)(,(sun|phase))?$/))
 export const SunContext = S.Struct({
   azimuth: Degrees,
+  azimuthMagnetic,
   altitude: Degrees.annotate(
     d0("Sun centre true (vacuum) altitude, degrees, seen from this point (twilight thresholds use this)."),
   ),
@@ -327,11 +343,13 @@ export const CrossingQuery = {
   include: S.optionalKey(IncludeParam), // sun,phase: context per crossing
   aim: S.optionalKey(AimParam), // center (default) | upper | lower | litCentroid (Moon)
   precision: S.optionalKey(S.Literals(["full", "compact"])), // full (default) | compact: rounded rows
+  azimuthRef: S.optionalKey(AzimuthRefParam), // true (default) | magnetic: adds azimuthMagnetic
 }
 export const Crossing = S.Struct({
   time: UtcString,
   direction: S.Literals(["rise", "set"]),
   azimuth: Degrees,
+  azimuthMagnetic,
   altitude: Degrees.annotate(d0("True altitude of the body centre at the crossing.")),
   altitudeRate: S.Finite.annotate(
     d0("d(true altitude)/dt at the crossing, degrees per minute (±10 s symmetric difference)."),
@@ -351,6 +369,7 @@ export const CrossingConventions = S.Struct({
   geoid: GeoidConventions,
   include: S.optionalKey(S.String),
   precision: S.optionalKey(S.String.annotate(d0("precision=compact: the rounding applied to each row."))),
+  azimuthRef: azimuthRefConventions,
 })
 export const CrossingResponse = S.Struct({
   body: S.Literals(["sun", "moon"]),
@@ -382,6 +401,7 @@ export const AlignmentQuery = {
   lon: optNum(Lon), // both or neither: a fixed spot for the converse question (when does it pass the target from here?)
   include: S.optionalKey(IncludeParam), // sun,phase: context per track point and per pass
   aim: S.optionalKey(AimParam), // which point of the disc sits on the target; default center
+  azimuthRef: S.optionalKey(AzimuthRefParam), // true (default) | magnetic: adds azimuthMagnetic
 }
 export const AlignmentPoint = S.Struct({
   time: UtcString,
@@ -393,6 +413,7 @@ export const AlignmentPoint = S.Struct({
       "The body's azimuth seen from this standing point, degrees true; by construction = the forward geodesic azimuth from here to the target (conventions.azimuth).",
     ),
   ),
+  azimuthMagnetic,
   apparentAltitude: Degrees.annotate(
     d0(
       "The body's apparent altitude seen from here = the target's apparent elevation (terrestrial refraction k·θ/2 included), degrees.",
@@ -419,6 +440,7 @@ export const AlignmentPoint = S.Struct({
 })
 export const Pass = S.Struct({
   time: UtcString,
+  azimuthMagnetic, // azimuthToTarget as a bearing at this instant
   altitudeOffset: Degrees, // body apparent centre altitude − target apparent elevation (negative: body is hidden behind the target)
   angularRadius: Degrees,
   apparentAltitude: Degrees,
@@ -441,6 +463,7 @@ export const AlignmentConventions = S.Struct({
   heights: S.String,
   rates: S.String,
   include: S.optionalKey(S.String),
+  azimuthRef: azimuthRefConventions,
   aim: S.optionalKey(S.Struct({ point: AimParam, definition: S.String })),
   heightRef: S.Literals(["ellipsoid", "msl", "default"]).annotate(
     d0("What height was measured from; default = no height, the eye is on the geoid."),
@@ -542,9 +565,17 @@ export const TrackQuery = {
   pressure: optNum(Pressure),
   horizon: S.optionalKey(HorizonParam),
   dut1: optNum(Dut1),
+  azimuthRef: S.optionalKey(AzimuthRefParam), // true (default) | magnetic: adds azimuthMagnetic
 }
 export const BodyTrack = S.Struct({
   azimuth: S.Array(Degrees).annotate(d0("Degrees from north through east, [0, 360), one per sample.")),
+  azimuthMagnetic: S.optionalKey(
+    S.Array(S.NullOr(Degrees)).annotate(
+      d0(
+        "With azimuthRef=magnetic: each sample's azimuth as a compass bearing (WMM2025 declination at that sample's instant); null in a compass blackout zone.",
+      ),
+    ),
+  ),
   altitude: S.Array(Degrees).annotate(d0("True (vacuum) altitude, degrees.")),
   apparentAltitude: S.Array(S.NullOr(Degrees)).annotate(
     d0(
@@ -556,6 +587,7 @@ export const TrackConventions = S.Struct({
   refraction: RefractionConventions,
   horizon: HorizonConventions,
   geoid: GeoidConventions,
+  azimuthRef: azimuthRefConventions,
 })
 export const TrackResponse = S.Struct({
   start: UtcString,
