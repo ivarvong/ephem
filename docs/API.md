@@ -24,6 +24,7 @@ curl 'https://ephem.ivar.workers.dev/v1/alignment?body=moon&targetLat=40.68925&t
 | What paths do they trace across the sky over hours or days? | `GET /v1/track` |
 | What happens on a local day: rise, set, transit, twilight, golden and blue hour? | `GET /v1/day` |
 | When does a body (or a limb, or the Moon's lit-area centroid) reach a given altitude or skyline, over up to a year? | `GET /v1/crossing` |
+| From here, when is the Sun or Moon on azimuth X (optionally only while it is up)? | `GET /v1/crossing?azimuth=X` (`horizon` to keep it above the horizon) |
 | Where do I stand so the body sits on a landmark, at each instant? Or, from a fixed spot, when does it pass? | `GET /v1/alignment` |
 | Every pass over a date range during which that standing point lies inside an area I can stand in | `POST /v1/alignment/search` |
 | Does the sight line from my eye to the landmark clear the terrain or obstacles between us? | `GET /v1/sightline` |

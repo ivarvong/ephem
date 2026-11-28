@@ -344,6 +344,8 @@ export const CrossingQuery = {
   aim: S.optionalKey(AimParam), // center (default) | upper | lower | litCentroid (Moon)
   precision: S.optionalKey(S.Literals(["full", "compact"])), // full (default) | compact: rounded rows
   azimuthRef: S.optionalKey(AzimuthRefParam), // true (default) | magnetic: adds azimuthMagnetic
+  azimuth: optNum(S.Finite.check(S.isGreaterThanOrEqualTo(0), S.isLessThan(360))), // instead of altitude: on this azimuth (degrees true)
+  horizon: S.optionalKey(HorizonParam), // with azimuth: keep the instants above it (sea | geometric | degrees); adds azimuthRange
 }
 export const Crossing = S.Struct({
   time: UtcString,
@@ -354,13 +356,27 @@ export const Crossing = S.Struct({
   altitudeRate: S.Finite.annotate(
     d0("d(true altitude)/dt at the crossing, degrees per minute (±10 s symmetric difference)."),
   ),
+  apparentAltitude: S.optionalKey(
+    S.NullOr(Degrees).annotate(
+      d0(
+        "With azimuth: the aimed point's apparent (refracted) altitude there; null below the refraction model's floor.",
+      ),
+    ),
+  ),
   ...contextFields,
   ...aimFields,
+})
+const AzimuthArc = S.Struct({
+  from: Degrees.annotate(d0("Start of the smallest arc holding every azimuth, degrees true; clockwise to `to`.")),
+  to: Degrees,
+  count: S.Int,
 })
 export const CrossingConventions = S.Struct({
   definition: S.String,
   aim: S.Struct({ point: AimParam, definition: S.String }),
-  altitudeType: S.Literals(["true", "apparent", "profile"]),
+  altitudeType: S.Literals(["true", "apparent", "profile", "azimuth"]).annotate(
+    d0("What was crossed: a true or apparent altitude, a skyline profile, or (with azimuth) an azimuth."),
+  ),
   trueLimbAltitude: S.NullOr(Degrees).annotate(
     d0("True altitude of the chosen limb at the crossing (null for a profile)."),
   ),
@@ -377,6 +393,17 @@ export const CrossingResponse = S.Struct({
   end: UtcString,
   observer: SkyObserver,
   crossings: S.Array(Crossing), // sorted by time
+  azimuthRange: S.optionalKey(
+    S.Struct({
+      horizon: Degrees.annotate(d0("The apparent horizon altitude the range is taken at, degrees.")),
+      rise: S.NullOr(AzimuthArc).annotate(d0("Every rise azimuth in the window lies in this arc; null: no rise.")),
+      set: S.NullOr(AzimuthArc).annotate(d0("Every set azimuth in the window lies in this arc; null: no set.")),
+    }).annotate(
+      d0(
+        "With azimuth and horizon: where the aimed point rises and sets over that horizon in the window, so an empty answer tells 'never on this azimuth while up' from 'not in this window'.",
+      ),
+    ),
+  ),
   conventions: CrossingConventions,
   provenance: Provenance,
 })

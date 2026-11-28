@@ -72,6 +72,10 @@ export const PATH_DOCS: Readonly<Record<string, Readonly<Record<string, string>>
     date: "Instead of start/end: one local date, YYYY-MM-DD (with tz).",
     tz: "IANA time zone for date, e.g. America/New_York.",
     horizonProfile: "Instead of altitude: " + T_PROFILE,
+    azimuth:
+      "Instead of altitude: every instant the aimed point is on this azimuth, degrees true, 0 to 360 (e.g. a compass bearing + the declination from /v1/magnetic). Rows add apparentAltitude.",
+    horizon:
+      "With azimuth: keep only instants when the aimed point's apparent altitude is at least this horizon: sea (the sea horizon, dipped by your height), geometric (0°) or degrees. Adds azimuthRange (the rise and set azimuth arcs over that horizon in the window).",
   },
   "/v1/alignment": {
     lat: "Optional fixed spot (with lon): also report when the body passes the target as seen from there (passes, altitudeOffset).",
