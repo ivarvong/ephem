@@ -18,18 +18,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          # Golden answers hash full float64 output, so the last bits must come from the V8 they were recorded on:
+          # Node 22 and 24 both differ on position/track/alignment/search (2026-11-28); the repo targets Node 26 (@types/node 26).
+          node-version: 26
           cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6 # uvx runs ruff and shfmt at the versions scripts/format.sh pins
       - run: pip install pyproj # the geodesic test's reference
-      # DE440 blocks for the testpo sample (data/jpl/README.md: git-ignored, CI fetches them), 8 144 B each by byte range.
+      # DE440 blocks outside the committed fixtures (data/jpl/README.md: git-ignored, CI fetches them), 8 144 B each by byte
+      # range: the testpo sample's, plus whatever the seeded random tests (core-parity, timeline) fetch through
+      # packages/core/test/helpers/blocks.ts. Cached across runs; a new key adds to the last set.
       - uses: actions/cache@v4
         with:
           path: data/jpl/blocks
-          key: de440-testpo-${{ hashFiles('data/jpl/testpo_sample.json') }}
+          key: de440-blocks-${{ hashFiles('data/jpl/testpo_sample.json', 'packages/*/test/**/*.ts', 'packages/*/test/**/*.tsx') }}
+          restore-keys: de440-blocks-
       - name: fetch DE440 testpo blocks
         run: |
           mkdir -p data/jpl/blocks
@@ -50,4 +55,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      # The block helper refuses to fetch when CI is set (fixtures-only mode); here it fetches what the seeded tests need,
+      # as on a dev machine, into the cached data/jpl/blocks.
       - run: npm test
+        env:
+          CI: ""
