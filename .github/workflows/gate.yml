@@ -12,15 +12,16 @@ concurrency:
   cancel-in-progress: true
 jobs:
   gate:
-    runs-on: ubuntu-latest
+    # arm64: golden answers hash full float64 output, and their last bits follow the CPU V8 runs on (arm64 code can fuse
+    # multiply-adds). They were recorded on arm64 (the ship machine); on x64 Linux, Node 22, 24 and 26 all give the same
+    # other hashes for position/track/alignment/search (2026-11-28).
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # Golden answers hash full float64 output, so the last bits must come from the V8 they were recorded on:
-          # Node 22 and 24 both differ on position/track/alignment/search (2026-11-28); the repo targets Node 26 (@types/node 26).
-          node-version: 26
+          node-version: 26 # the repo targets Node 26 (@types/node 26)
           cache: npm
       - uses: actions/setup-python@v5
         with:
@@ -30,7 +31,9 @@ jobs:
       # DE440 blocks outside the committed fixtures (data/jpl/README.md: git-ignored, CI fetches them), 8 144 B each by byte
       # range: the testpo sample's, plus whatever the seeded random tests (core-parity, timeline) fetch through
       # packages/core/test/helpers/blocks.ts. Cached across runs; a new key adds to the last set.
-      - uses: actions/cache@v4
+      # Restore and save separately, the save even when a step fails: a cold cache means hundreds of serial JPL fetches inside
+      # the seeded tests (core-parity timed out at 120 s on the first cold run).
+      - uses: actions/cache/restore@v4
         with:
           path: data/jpl/blocks
           key: de440-blocks-${{ hashFiles('data/jpl/testpo_sample.json', 'packages/*/test/**/*.ts', 'packages/*/test/**/*.tsx') }}
@@ -60,3 +63,8 @@ jobs:
       - run: npm test
         env:
           CI: ""
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/jpl/blocks
+          key: de440-blocks-${{ hashFiles('data/jpl/testpo_sample.json', 'packages/*/test/**/*.ts', 'packages/*/test/**/*.tsx') }}-${{ github.run_id }}
