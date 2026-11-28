@@ -318,7 +318,7 @@ export const CrossingQuery = {
   horizonProfile: S.optionalKey(HorizonProfileParam), // instead of altitude: apparent skyline by azimuth
   direction: S.optionalKey(S.Literals(["rise", "set", "either"])), // default either
   start: S.optionalKey(UtcString),
-  end: S.optionalKey(UtcString), // window (≤ 31 days), or:
+  end: S.optionalKey(UtcString), // window (≤ 366 days), or:
   date: S.optionalKey(DateString),
   tz: S.optionalKey(S.String), // one local day, like /v1/day
   temperature: optNum(Temperature),
@@ -326,6 +326,7 @@ export const CrossingQuery = {
   dut1: optNum(Dut1),
   include: S.optionalKey(IncludeParam), // sun,phase: context per crossing
   aim: S.optionalKey(AimParam), // center (default) | upper | lower | litCentroid (Moon)
+  precision: S.optionalKey(S.Literals(["full", "compact"])), // full (default) | compact: rounded rows
 }
 export const Crossing = S.Struct({
   time: UtcString,
@@ -349,6 +350,7 @@ export const CrossingConventions = S.Struct({
   horizon: S.NullOr(HorizonConventions),
   geoid: GeoidConventions,
   include: S.optionalKey(S.String),
+  precision: S.optionalKey(S.String.annotate(d0("precision=compact: the rounding applied to each row."))),
 })
 export const CrossingResponse = S.Struct({
   body: S.Literals(["sun", "moon"]),

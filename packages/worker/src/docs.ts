@@ -54,7 +54,7 @@ export const ENDPOINTS: ReadonlyArray<Endpoint> = [
     path: "/v1/crossing",
     question: "When does a body reach a given altitude or skyline?",
     summary:
-      "Every instant in a window (≤ 31 days) or a local date when the centre, a limb or the Moon's lit-area centroid (aim) reaches a true or apparent altitude, or a skyline profile.",
+      "Every instant in a window (≤ 366 days) or a local date when the centre, a limb or the Moon's lit-area centroid (aim) reaches a true or apparent altitude, or a skyline profile.",
     required: ["lat", "lon", "body"],
     example:
       "/v1/crossing?body=moon&lat=40.6985&lon=-73.999&height=5&heightRef=msl&altitude=0.87&altitudeType=apparent&direction=set&start=2026-11-16T00:00:00Z&end=2026-11-18T00:00:00Z",

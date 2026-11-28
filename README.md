@@ -56,6 +56,10 @@ and EGM96 read from PROJ's GeoTIFF through pyproj (`reference/geoid/fetch.sh` fe
 
 Every quantity's definition is in `packages/api/src/index.ts` (`CONVENTIONS`) and in `/openapi.json` of any deployment.
 
+## Guides
+
+- [Chart ephem data in pi](docs/pi-mcp-mpl.md): ephem's public MCP, mpl and the pi agent plot a month of Tokyo sunsets.
+
 ## License
 
 MIT (see `LICENSE`), except for the following:

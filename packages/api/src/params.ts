@@ -63,7 +63,9 @@ export const PATH_DOCS: Readonly<Record<string, Readonly<Record<string, string>>
   },
   "/v1/crossing": {
     aim: "Which point of the disc reaches the altitude: center (default), upper, lower, or litCentroid (the centroid of the Moon's lit area; body=moon).",
-    start: "Window start, UTC ISO-8601 with Z (with end; at most 31 days). Or give date and tz instead.",
+    start: "Window start, UTC ISO-8601 with Z (with end; at most 366 days). Or give date and tz instead.",
+    precision:
+      "full (default: float64 values, time to the millisecond) or compact (time to the whole second, angles to 0.001°, altitudeRate to 0.00001°/min): about a quarter fewer bytes per crossing.",
     end: "Window end, UTC ISO-8601 with Z, after start.",
     date: "Instead of start/end: one local date, YYYY-MM-DD (with tz).",
     tz: "IANA time zone for date, e.g. America/New_York.",

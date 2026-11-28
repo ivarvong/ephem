@@ -1,0 +1,71 @@
+# The gate (AGENTS.md): typecheck, lint, format check and tests, on every pull request and every push to main.
+# ship.sh still gates deploys from the commit's own worktree; this runs the same commands on a clean runner.
+name: gate
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    # arm64: golden answers hash full float64 output, and their last bits follow the CPU V8 runs on (arm64 code can fuse
+    # multiply-adds). They were recorded on arm64 (the ship machine); on x64 Linux, Node 22, 24 and 26 all give the same
+    # other hashes for position/track/alignment/search (2026-11-28).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26 # the repo targets Node 26 (@types/node 26)
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6 # uvx runs ruff and shfmt at the versions scripts/format.sh pins
+      - run: pip install pyproj # the geodesic test's reference
+      # DE440 blocks outside the committed fixtures (data/jpl/README.md: git-ignored, CI fetches them): blocks 3432-6860 cover
+      # the testpo sample (1850-2150) and core-parity's seeded instants (1900-01-02 .. 2150-12-30, + TT-UTC). One ranged
+      # request (3 429 x 8 144 B = 27.9 MB), split into blocks/<i>.bin, cached once; anything else the seeded tests ask for is
+      # fetched by packages/core/test/helpers/blocks.ts (CI="" on the test step).
+      - id: blocks
+        uses: actions/cache/restore@v4
+        with:
+          path: data/jpl/blocks
+          key: de440-blocks-3432-6860
+      - name: fetch DE440 blocks 3432-6860
+        if: steps.blocks.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p data/jpl/blocks
+          A=3432 B=6860 REC=8144
+          curl -fsS --retry 4 -o "$RUNNER_TEMP/de440.part" -r "$(((2 + A) * REC))-$(((3 + B) * REC - 1))" \
+            https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440
+          python3 - "$RUNNER_TEMP/de440.part" "$A" "$B" "$REC" <<'PY'
+          import sys
+          path, a, b, rec = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+          data = open(path, "rb").read()
+          assert len(data) == (b - a + 1) * rec, len(data)
+          for i in range(a, b + 1):
+              open(f"data/jpl/blocks/{i}.bin", "wb").write(data[(i - a) * rec : (i - a + 1) * rec])
+          # the split must reproduce a committed fixture block byte for byte
+          fix = open("packages/core/test/fixtures/blocks/5443.bin", "rb").read()
+          assert open("data/jpl/blocks/5443.bin", "rb").read() == fix, "block offset is wrong"
+          PY
+      - if: steps.blocks.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data/jpl/blocks
+          key: de440-blocks-3432-6860
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      # The block helper refuses to fetch when CI is set (fixtures-only mode); here it fetches what the seeded tests need,
+      # as on a dev machine, into the cached data/jpl/blocks.
+      - run: npm test
+        env:
+          CI: ""

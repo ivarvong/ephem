@@ -419,7 +419,8 @@ describe("/v1/weather end to end (fake upstream)", () => {
     const decl = j.observer.magneticDeclination
     expect(decl).toBeLessThan(-11)
     expect(decl).toBeGreaterThan(-14) // NYC ≈ −12.5° (west)
-    expect((((s.bearing.true - decl - s.bearing.magnetic) % 360) + 360) % 360).toBeLessThan(0.011)
+    const residual = (((s.bearing.true - decl - s.bearing.magnetic) % 360) + 360) % 360 // circular: −0.001° is 359.999°
+    expect(Math.min(residual, 360 - residual)).toBeLessThan(0.011)
     expect(s.observationStale).toBe(typeof s.observationAgeSeconds === "number" && s.observationAgeSeconds > 4500)
     expect(j.feed).toMatchObject({
       tier: expect.any(String),
