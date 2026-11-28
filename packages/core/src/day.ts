@@ -11,7 +11,15 @@ import {
   topocentric,
   topocentricRates,
 } from "./observe.ts"
-import { type Limb, P_DEFAULT, REFRACTION_FLOOR, T_DEFAULT, limbSign, refraction } from "./horizon.ts"
+import {
+  type Limb,
+  P_DEFAULT,
+  REFRACTION_FLOOR,
+  T_DEFAULT,
+  apparentAltitudeOf,
+  limbSign,
+  refraction,
+} from "./horizon.ts"
 import { instant, isoMs } from "./time.ts"
 import { type Vec3, DEG, wrap360 } from "./linalg.ts"
 import { aimVector } from "./aim.ts"
@@ -344,33 +352,41 @@ export interface CrossingInput {
 /** 366 days: a year of rise/set in one request (~1 s CPU for the costliest aim, measured 2026-11-28). */
 export const MAX_CROSSING_WINDOW_MS = 366 * 86_400_000
 export const MAX_CROSSING_WINDOW_DAYS = 366
-export const crossing = (src: BlockSource, input: CrossingInput) => {
-  const look = looker(src, input.geo, input.dut1 ?? 0),
-    s = limbSign(input.limb),
-    tg = input.target,
-    body = input.body
-  // True altitude and azimuth of the point that crosses: the chosen limb along the vertical, or the lit-area centroid.
+/** True altitude and azimuth of the aimed point at an instant: the chosen limb along the vertical, or the lit-area centroid. */
+const aimPointAt = (
+  look: ReturnType<typeof looker>,
+  body: BodyName,
+  limb: Limb,
+  aim: "litCentroid" | undefined,
+): ((ms: number) => { alt: number; az: number; offset: number; angle: number | null }) => {
+  const s = limbSign(limb)
   const enu = (l: { tp: Topocentric; dist: number }): Vec3 => {
     const a = l.tp.altitude * DEG,
       z = l.tp.azimuth * DEG
     return [l.dist * Math.cos(a) * Math.sin(z), l.dist * Math.cos(a) * Math.cos(z), l.dist * Math.sin(a)]
   }
-  const point =
-    input.aim === "litCentroid"
-      ? (ms: number) => {
-          const l = look(body, ms),
-            x = aimVector("litCentroid", enu(l), [0, 0, 1], angularRadius(body, l.dist), enu(look("sun", ms)))
-          return {
-            alt: Math.asin(x.dir[2]) / DEG,
-            az: wrap360(Math.atan2(x.dir[0], x.dir[1]) / DEG),
-            offset: x.offset,
-            angle: x.angleFromVertical,
-          }
+  return aim === "litCentroid"
+    ? (ms: number) => {
+        const l = look(body, ms),
+          x = aimVector("litCentroid", enu(l), [0, 0, 1], angularRadius(body, l.dist), enu(look("sun", ms)))
+        return {
+          alt: Math.asin(x.dir[2]) / DEG,
+          az: wrap360(Math.atan2(x.dir[0], x.dir[1]) / DEG),
+          offset: x.offset,
+          angle: x.angleFromVertical,
         }
-      : (ms: number) => {
-          const l = look(body, ms)
-          return { ...limbPoint(l.tp.altitude, l.tp.azimuth, s, angularRadius(body, l.dist)), offset: 0, angle: null }
-        }
+      }
+    : (ms: number) => {
+        const l = look(body, ms)
+        return { ...limbPoint(l.tp.altitude, l.tp.azimuth, s, angularRadius(body, l.dist)), offset: 0, angle: null }
+      }
+}
+export const crossing = (src: BlockSource, input: CrossingInput) => {
+  const look = looker(src, input.geo, input.dut1 ?? 0),
+    s = limbSign(input.limb),
+    tg = input.target,
+    body = input.body
+  const point = aimPointAt(look, body, input.limb, input.aim)
   const f =
     tg.kind === "true"
       ? (ms: number) => point(ms).alt - tg.altitude
@@ -432,6 +448,59 @@ export const crossing = (src: BlockSource, input: CrossingInput) => {
       }
     })
   return { crossings: out }
+}
+
+// ── /v1/crossing?azimuth=: every instant in a window when the aimed point is on a given azimuth (degrees true) ──
+export interface AzimuthCrossingInput {
+  readonly startMs: number
+  readonly endMs: number
+  readonly geo: Geodetic
+  readonly dut1?: number | undefined
+  readonly body: BodyName
+  readonly limb: Limb
+  readonly aim?: "litCentroid" | undefined
+  readonly azimuth: number // degrees true, [0, 360)
+  readonly temperature: number
+  readonly pressure: number
+}
+/** Roots of the signed azimuth difference on the crossing grid; the ±180° wraps (where the difference jumps from +180 to −180,
+ *  not through 0) are discarded, as /v1/alignment's fixed-spot passes do. Limbs along the vertical share the centre's azimuth;
+ *  litCentroid has its own. apparentAltitude is the aimed point's, null below the refraction model's floor. */
+export const azimuthCrossing = (src: BlockSource, input: AzimuthCrossingInput) => {
+  const look = looker(src, input.geo, input.dut1 ?? 0),
+    point = aimPointAt(look, input.body, input.limb, input.aim)
+  const dAz = (ms: number) => ((point(ms).az - input.azimuth + 540) % 360) - 180
+  const rows = crossings(dAz, input.startMs, input.endMs, SAMPLE_MS)
+    .filter((c) => Math.abs(dAz(c.ms)) < 1)
+    .map((c) => {
+      const ms = Math.round(c.ms),
+        l = look(input.body, ms),
+        p = point(c.ms)
+      const fr = frameAt(src, instant(ms, input.dut1 ?? 0), input.geo),
+        rate = topocentricRates(src, fr, input.body, apparent(src, fr, input.body)).altitudeRate
+      return {
+        time: isoMs(c.ms),
+        direction: rate >= 0 ? ("rise" as const) : ("set" as const),
+        azimuth: p.az,
+        altitude: l.tp.altitude,
+        apparentAltitude: apparentAltitudeOf(p.alt, input.temperature, input.pressure, REFRACTION_FLOOR),
+        altitudeRate: rate,
+      }
+    })
+  return { crossings: rows }
+}
+/** The smallest arc (clockwise from → to) holding every azimuth, or null for none: robust across north (350° … 10°). */
+export const azimuthArc = (az: ReadonlyArray<number>): { from: number; to: number; count: number } | null => {
+  if (az.length === 0) return null
+  const a = az.map((x) => wrap360(x)).toSorted((p, q) => p - q)
+  let gap = a[0]! + 360 - a[a.length - 1]!,
+    k = 0 // the arc starts after the largest gap: at a[k]
+  for (let i = 1; i < a.length; i++)
+    if (a[i]! - a[i - 1]! > gap) {
+      gap = a[i]! - a[i - 1]!
+      k = i
+    }
+  return { from: a[k]!, to: a[(k - 1 + a.length) % a.length]!, count: a.length }
 }
 
 // ── horizon profiles: apparent elevation of the skyline by azimuth ──

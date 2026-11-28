@@ -20,6 +20,8 @@ import {
   DAY_THRESHOLDS,
   MAX_CROSSING_WINDOW_DAYS,
   MAX_CROSSING_WINDOW_MS,
+  azimuthArc,
+  azimuthCrossing,
   crossing,
   day,
   localDay,
@@ -288,6 +290,10 @@ export interface CrossingRequest extends SkyObserverInput {
   readonly include?: ReadonlySet<Include> | undefined // sun, phase: context per crossing
   readonly aim?: Aim | undefined // which point of the disc: center (default), upper, lower, litCentroid (Moon only)
   readonly precision?: Precision | undefined // full (default) | compact: see COMPACT_PRECISION
+  /** instead of altitude / horizonProfile: the instants the aimed point is on this azimuth (degrees true) */
+  readonly azimuth?: number | undefined
+  /** with azimuth: keep only instants when the aimed point's apparent altitude is at least this horizon; adds azimuthRange */
+  readonly horizon?: HorizonSpec | undefined
 }
 export type Precision = "full" | "compact"
 /** precision=compact, stated in conventions.precision. Rounding to these steps keeps every value far inside the model's own
@@ -307,6 +313,7 @@ export const compactCrossing = <
     azimuthMagnetic?: number | null
     altitude: number
     altitudeRate: number
+    apparentAltitude?: number | null
     aimOffset?: number
     aimAngle?: number | null
     sun?: { azimuth: number; azimuthMagnetic?: number | null; altitude: number; apparentAltitude: number | null }
@@ -323,6 +330,9 @@ export const compactCrossing = <
     : {}),
   altitude: r3(c.altitude),
   altitudeRate: r5(c.altitudeRate),
+  ...(c.apparentAltitude !== undefined
+    ? { apparentAltitude: c.apparentAltitude === null ? null : r3(c.apparentAltitude) }
+    : {}),
   ...(c.aimOffset !== undefined ? { aimOffset: r3(c.aimOffset) } : {}),
   ...(c.aimAngle !== undefined ? { aimAngle: c.aimAngle === null ? null : r3(c.aimAngle) % 360 } : {}),
   ...(c.sun
@@ -381,7 +391,10 @@ export const crossingWindow = (q: {
     return { error: "date and tz go together (YYYY-MM-DD and an IANA zone such as America/New_York)" }
   return localDay(q.date, q.tz)
 }
-export const crossingRequest = (src: BlockSource, q: CrossingRequest): SkyResult<ReturnType<typeof crossingOut>> => {
+/** One crossing as the API returns it (either mode; optional fields by option). */
+export type CrossingRow = ReturnType<typeof crossing>["crossings"][number] &
+  ReturnType<typeof contextAt> & { apparentAltitude?: number | null; azimuthMagnetic?: number | null }
+export const crossingRequest = (src: BlockSource, q: CrossingRequest) => {
   if (q.aim === "litCentroid" && q.body !== "moon")
     return {
       error:
@@ -391,8 +404,15 @@ export const crossingRequest = (src: BlockSource, q: CrossingRequest): SkyResult
     T = q.temperature ?? T_DEFAULT,
     P = q.pressure ?? P_DEFAULT
   const limb: Limb = q.aim === undefined || q.aim === "litCentroid" ? "center" : q.aim
-  if ((q.altitude === undefined) === (q.horizonProfile === undefined))
-    return { error: "give the altitude to cross (altitude, degrees) or a skyline (horizonProfile): exactly one" }
+  const given = [q.altitude, q.horizonProfile, q.azimuth].filter((x) => x !== undefined).length
+  if (given !== 1)
+    return {
+      error:
+        "give the altitude to cross (altitude, degrees), a skyline (horizonProfile) or an azimuth (azimuth, degrees true): exactly one",
+    }
+  if (q.azimuth !== undefined) return azimuthCrossingRequest(src, q, limb) as SkyResult<CrossingResult>
+  if (q.horizon !== undefined)
+    return { error: "horizon goes with azimuth (keep the instants above it); for altitude crossings give altitude" }
   let target: Parameters<typeof crossing>[1]["target"], profile: HorizonProfile | undefined
   if (q.horizonProfile !== undefined) {
     if (q.altitudeType !== undefined)
@@ -419,6 +439,32 @@ export const crossingRequest = (src: BlockSource, q: CrossingRequest): SkyResult
     target,
     ...(q.aim === "litCentroid" ? { aim: "litCentroid" as const } : {}),
   })
+  return {
+    ok: crossingOut(q, h, decorate(src, q, h, geo, T, P, r), target, limb, profile, T, P),
+  } as SkyResult<CrossingResult>
+}
+/** Either mode's answer: altitude / horizonProfile (crossingOut) or azimuth (with azimuthRange when a horizon is given). */
+export type CrossingResult = Omit<ReturnType<typeof crossingOut>, "crossings" | "conventions"> & {
+  crossings: ReadonlyArray<CrossingRow>
+  azimuthRange?: {
+    horizon: number
+    rise: ReturnType<typeof azimuthArc>
+    set: ReturnType<typeof azimuthArc>
+  }
+  conventions: Omit<ReturnType<typeof crossingOut>["conventions"], "altitudeType"> & {
+    altitudeType: "true" | "apparent" | "profile" | "azimuth"
+  }
+}
+/** include context, azimuthRef=magnetic and precision=compact on crossing rows (either mode). */
+const decorate = <C extends { time: string; azimuth: number; altitude: number; altitudeRate: number }>(
+  src: BlockSource,
+  q: CrossingRequest,
+  h: ObserverHeights,
+  geo: { lat: number; lon: number; height: number },
+  T: number,
+  P: number,
+  r: { crossings: ReadonlyArray<C> },
+) => {
   const inc = q.include ?? new Set<Include>()
   const withCtx =
     inc.size === 0
@@ -442,13 +488,89 @@ export const crossingRequest = (src: BlockSource, q: CrossingRequest): SkyResult
           ),
         }
       : withCtx
-  const rows = q.precision === "compact" ? { crossings: withMag.crossings.map(compactCrossing) } : withMag
-  return { ok: crossingOut(q, h, rows, target, limb, profile, T, P) }
+  return q.precision === "compact" ? { crossings: withMag.crossings.map(compactCrossing) } : withMag
+}
+const azimuthCrossingRequest = (src: BlockSource, q: CrossingRequest, limb: Limb) => {
+  const A = q.azimuth!
+  if (q.altitudeType !== undefined)
+    return {
+      error: "altitudeType goes with altitude; with azimuth every row gives true and apparent altitude",
+    } as const
+  const { h, geo } = geoOf(q),
+    T = q.temperature ?? T_DEFAULT,
+    P = q.pressure ?? P_DEFAULT
+  const hz = q.horizon === undefined ? null : horizonOf(q.horizon, h.heightMsl)
+  if (hz && hz.altitude < REFRACTION_FLOOR)
+    return { error: floorError("the horizon", hz.altitude, h.heightMsl) } as const
+  const litC = q.aim === "litCentroid" ? { aim: "litCentroid" as const } : {}
+  const all = azimuthCrossing(src, {
+    startMs: q.startMs,
+    endMs: q.endMs,
+    geo,
+    dut1: q.dut1,
+    body: q.body,
+    limb,
+    azimuth: A,
+    temperature: T,
+    pressure: P,
+    ...litC,
+  }).crossings
+  const dir = q.direction ?? "either"
+  const kept = all.filter(
+    (c) =>
+      (dir === "either" || c.direction === dir) &&
+      (hz === null || (c.apparentAltitude !== null && c.apparentAltitude >= hz.altitude)),
+  )
+  // Where the aimed point rises and sets over the same horizon in this window: says "never from here" vs "not this window".
+  const range =
+    hz === null
+      ? null
+      : (() => {
+          const rs = crossing(src, {
+            startMs: q.startMs,
+            endMs: q.endMs,
+            geo,
+            dut1: q.dut1,
+            body: q.body,
+            limb,
+            direction: "either",
+            target: { kind: "apparent", altitude: hz.altitude, temperature: T, pressure: P },
+            ...litC,
+          }).crossings
+          return {
+            horizon: hz.altitude,
+            rise: azimuthArc(rs.filter((c) => c.direction === "rise").map((c) => c.azimuth)),
+            set: azimuthArc(rs.filter((c) => c.direction === "set").map((c) => c.azimuth)),
+          }
+        })()
+  const what = q.aim === "litCentroid" ? "lit-area centroid" : limb === "center" ? "centre" : `${limb} limb`
+  return {
+    ok: {
+      body: q.body,
+      start: isoMs(q.startMs),
+      end: isoMs(q.endMs),
+      observer: observerOut(q, h),
+      crossings: decorate(src, q, h, geo, T, P, { crossings: kept }).crossings,
+      ...(range ? { azimuthRange: range } : {}),
+      conventions: {
+        definition: `the ${what} on azimuth ${A}° true (limbs along the vertical share the centre's azimuth): every instant in the window${hz ? `, kept when the ${what}'s apparent altitude ≥ the horizon (${hz.altitude}°)` : ""}. direction: rise if the body's true altitude is increasing there, set if decreasing. apparentAltitude: the ${what}'s, null below the refraction model's floor.${range ? " azimuthRange: the smallest arcs (clockwise from → to) holding every rise and every set azimuth of the same point over the same horizon in the window; null when it never rises (sets) in it." : ""}`,
+        aim: { point: q.aim ?? "center", definition: AIM_DEFINITIONS[q.aim ?? "center"] },
+        altitudeType: "azimuth" as const,
+        trueLimbAltitude: null,
+        refraction: { model: REFRACTION_MODEL, temperatureC: T, pressureHpa: P },
+        horizon: hz ? horizonOut(hz) : null,
+        geoid: geoidOut,
+        ...(q.include && q.include.size ? { include: CONTEXT_CONVENTIONS } : {}),
+        ...(q.precision === "compact" ? { precision: COMPACT_PRECISION } : {}),
+        ...azimuthRefOut(q),
+      },
+    },
+  }
 }
 const crossingOut = (
   q: CrossingRequest,
   h: ObserverHeights,
-  r: { crossings: ReadonlyArray<ReturnType<typeof crossing>["crossings"][number] & ReturnType<typeof contextAt>> },
+  r: { crossings: ReadonlyArray<CrossingRow> },
   target: Parameters<typeof crossing>[1]["target"],
   limb: Limb,
   profile: HorizonProfile | undefined,

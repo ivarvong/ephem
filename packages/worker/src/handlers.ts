@@ -230,6 +230,8 @@ export const SkyLive = HttpApiBuilder.group(EphemApi, "sky", (h) =>
               aim: q.aim,
               precision: q.precision,
               azimuthRef: q.azimuthRef,
+              azimuth: q.azimuth,
+              horizon: q.horizon,
             }),
           (o) => ("ok" in o ? { "ephem.crossings": o.ok.crossings.length } : {}),
           geoidAt(q.lat),

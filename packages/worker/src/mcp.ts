@@ -205,7 +205,7 @@ export const TOOLS: ReadonlyArray<ToolDef> = [
     "/v1/crossing",
     CrossingQuery,
     CrossingResponse,
-    "Every instant in a window (start/end ≤ 366 days, or one local date) when the Sun's or Moon's centre, a limb or the Moon's lit-area centroid (aim) reaches a true or apparent altitude, or a skyline profile; with direction, azimuth and altitude rate, and optional Sun / phase context. precision=compact rounds each row (time to the second, angles to 0.001°): about a quarter fewer bytes per crossing.",
+    "Every instant in a window (start/end ≤ 366 days, or one local date) when the Sun's or Moon's centre, a limb or the Moon's lit-area centroid (aim) reaches a true or apparent altitude, or a skyline profile; with direction, azimuth and altitude rate, and optional Sun / phase context. With azimuth instead of altitude: every instant it is on that azimuth (degrees true) from this spot, with its apparent altitude; add horizon (sea, geometric or degrees) to keep only instants it is up, and azimuthRange then gives the rise and set azimuth arcs so an empty answer means 'never on that bearing while up' rather than 'not in this window'. precision=compact rounds each row (time to the second, angles to 0.001°): about a quarter fewer bytes per crossing.",
   ),
   tool(
     "alignment",

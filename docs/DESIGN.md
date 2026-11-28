@@ -211,6 +211,14 @@ each crossing's azimuth and altitude rate. A year is one request: the cost is li
 `precision=compact` rounds each row (time to the second, angles to 0.001°), about 27% fewer bytes per crossing; the default
 is full float64 and unchanged.
 
+**On a bearing.** `/v1/crossing?azimuth=A` answers "from here, when is the body on azimuth A" without a synthetic target or
+a standing-point track (issue #2): the roots of the signed azimuth difference on the crossing grid, the ±180° wraps
+discarded exactly as /v1/alignment's fixed-spot passes do (and its instants agree with those passes to the 0.5 s event
+bar). `azimuth` is a third exactly-one-of target next to `altitude` and `horizonProfile`; rows keep the crossing shape
+(direction = the sign of the altitude rate) and add `apparentAltitude`. `horizon` (the /v1/day vocabulary) keeps the
+instants the aimed point is up and adds `azimuthRange`, the smallest arcs holding every rise and set azimuth over that
+horizon in the window, so an empty answer says whether the bearing is ever reached while up.
+
 **Compass bearings.** `azimuthRef=magnetic` on /v1/position, /v1/track, /v1/crossing and /v1/alignment adds
 `azimuthMagnetic` next to every azimuth instead of redefining `azimuth`, so a field never changes meaning with an option.
 It is azimuth − the WMM2025 declination at that result's own observer and instant (core/src/magnetic.ts, the same

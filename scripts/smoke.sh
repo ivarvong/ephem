@@ -185,6 +185,7 @@
   chk magnetic 200 "/v1/magnetic?lat=40.7&lon=-74"
   chk position-magnetic 200 "/v1/position?lat=40.7&lon=-74&time=$T&azimuthRef=magnetic" '"azimuthMagnetic":' # compass bearings (WMM2025 at that place and time)
   chk crossing 200 "/v1/crossing?lat=40.7&lon=-74&body=sun&altitude=-0.8333&direction=set&date=2026-10-29&tz=America/New_York"
+  chk crossing-azimuth 200 "/v1/crossing?lat=40.70&lon=-74.00&body=moon&azimuth=25.5&horizon=sea&aim=upper&start=2026-11-21T00:00:00Z&end=2026-12-21T00:00:00Z" '"azimuthRange":{"horizon":0,"rise":{"from":52.47'     # on a bearing; never up there in this window
   chk crossing-year 200 "/v1/crossing?lat=40.70&lon=-74.00&body=moon&altitude=0&altitudeType=apparent&aim=upper&start=2026-11-21T00:00:00Z&end=2027-11-22T00:00:00Z&precision=compact" '"time":"2026-11-21T08:15:12Z"' # 366-day window, rows rounded
   chk alignment 200 "/v1/alignment?body=moon&targetLat=40.68925&targetLon=-74.0445&targetHeight=63.4&start=2026-10-29T02:00:00Z&end=2026-10-29T03:00:00Z"
   chk sightline 200 "/v1/sightline?lat=40.6935&lon=-74.0017&height=5&heightRef=msl&targetLat=40.68925&targetLon=-74.0445&targetHeight=70&targetHeightRef=msl&samples=11"
