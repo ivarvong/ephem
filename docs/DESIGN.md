@@ -696,3 +696,19 @@ its frame code predates `@ephem/core` (IAU 1976 precession) and is kept as an il
 - Skyfield 1.55 (Rhodes), the oracle's astronomy; pyproj 3.8 / PROJ, the oracle's geodesy.
 - Cloudflare: R2 Workers API (range `get`, `put` with `sha256`), `FixedLengthStream`, Workers RPC (`WorkerEntrypoint`,
   service bindings, remote bindings in `wrangler dev`), Cache API.
+
+## Tides (`@ephem/core` `tide`, issue #5)
+
+A harbour tide is not the equilibrium tide: bathymetry, resonance and friction move high water at The Battery by hours and
+its range by feet. So core never derives a water level from DE440 states. `tide.ts` evaluates a station's own harmonic
+constants, the method NOAA CO-OPS uses: h(t) = Z0 + Σ f·H·cos(V(t) + u − κ). The mean longitudes s, h, p, N, p1 are the
+Meeus / Simon (1994) polynomials (no block I/O); f and u follow Schureman (1958); V comes from Doodson coefficients, with
+compound constituents built from their members. The caller supplies constituents in metres (the `Metres` brand; mdapi's
+feet go through `feetToMetres`), Z0 and the datum. Core fetches, caches and stores nothing: NOAA, PORTS or USGS feeds, R2
+or a `/v1/tide` would be composition around core (§12.1). Every result states its conventions (sources, mid-year or
+instantaneous nodal factors, Z0 and datum). M1's phase convention (Schureman §§126–127) was chosen by measurement: the
+τ + p − 90° form gives 0.16 cm 6-minute RMS against NOAA, the τ + 90° form 0.62 cm. Measured against NOAA's official MLLW
+predictions for 8518750 (2026-11-20..27 and 07-01..07, mid-year): 6-minute RMS 0.16 / 0.14 cm, every high and low water
+matched, timing RMS 0.38 / 0.32 min (max 0.81 min, partly NOAA's one-minute rounding), height RMS 0.19 / 0.16 cm.
+test/tide.test.ts holds those as bars.
+
