@@ -69,4 +69,5 @@ MIT (see `LICENSE`), except for the following:
   - JPL DE440 test blocks and test points;
   - the NGA EGM96 geoid;
   - the NOAA WMM2025 coefficients;
-  - a METAR snapshot from aviationweather.gov.
+  - a METAR snapshot from aviationweather.gov;
+  - NOAA CO-OPS harmonic constants, datums and tide predictions for The Battery, NY (station 8518750), frozen as test fixtures for the harmonic tide functions (`packages/core/test/fixtures/noaa-8518750`).
