@@ -211,6 +211,14 @@ each crossing's azimuth and altitude rate. A year is one request: the cost is li
 `precision=compact` rounds each row (time to the second, angles to 0.001°), about 27% fewer bytes per crossing; the default
 is full float64 and unchanged.
 
+**Compass bearings.** `azimuthRef=magnetic` on /v1/position, /v1/track, /v1/crossing and /v1/alignment adds
+`azimuthMagnetic` next to every azimuth instead of redefining `azimuth`, so a field never changes meaning with an option.
+It is azimuth − the WMM2025 declination at that result's own observer and instant (core/src/magnetic.ts, the same
+evaluation as /v1/magnetic: lat, lon, ellipsoid height, decimal year), so a month-long crossing window uses each
+crossing's own declination and an alignment track each standing point's. In WMM2025's blackout zone (H < 2000 nT) it is
+`null`. /v1/day reports no azimuths and does not take the option. WMM stays out of the browser core (magnetic.ts is
+imported only by the request layer).
+
 **Rates.** `altitudeRate`, `azimuthRate` (°/min) in /v1/position, /v1/alignment (per point) and /v1/crossing:
 analytic, one function (`topocentricRates`, observe.ts). d/dt of w = C·a in ITRS: Ċ·a = −Ω × w (Ω = dGAST/dt), and
 ȧ = the DE440 Chebyshev velocity of the body at t − lt minus the observer's barycentric velocity, with the light-time rate,

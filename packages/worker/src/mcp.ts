@@ -240,7 +240,7 @@ export const TOOLS: ReadonlyArray<ToolDef> = [
     "/v1/magnetic",
     MagneticQuery,
     MagneticResponse,
-    "WMM2025 magnetic declination (east positive; magnetic bearing = true bearing − declination), inclination and field intensity at a place and time. Use it to turn the true azimuths of the other tools into compass bearings.",
+    "WMM2025 magnetic declination (east positive; magnetic bearing = true bearing − declination), inclination and field intensity at a place and time. For compass bearings of the Sun or Moon, pass azimuthRef=magnetic to position, track, crossing or alignment instead: each azimuth then comes with azimuthMagnetic at that result's own place and time.",
   ),
   tool(
     "weather",

@@ -28,6 +28,7 @@ curl 'https://ephem.ivar.workers.dev/v1/alignment?body=moon&targetLat=40.68925&t
 | Every pass over a date range during which that standing point lies inside an area I can stand in | `POST /v1/alignment/search` |
 | Does the sight line from my eye to the landmark clear the terrain or obstacles between us? | `GET /v1/sightline` |
 | What's the magnetic declination here (to turn true azimuths into compass bearings)? | `GET /v1/magnetic` |
+| The same azimuths as compass bearings, in the same answer | `azimuthRef=magnetic` on `/v1/position`, `/v1/track`, `/v1/crossing`, `/v1/alignment` |
 | What's the weather at the nearest stations (temperature and pressure feed refraction)? | `GET /v1/weather` |
 
 Each endpoint answers one question. Two questions stay as separate endpoints even when they look alike (position and
@@ -56,6 +57,7 @@ stable; after that, breaking changes go to `/v2`. Unprefixed paths (`/position`)
 | Refraction | `temperature` (°C), `pressure` (hPa), `horizon` (`sea`, `geometric` or degrees), `horizonProfile` (`az:el,…`), `dut1` | Every sky endpoint uses one refraction model. |
 | Which point of the disc | `aim` = `center`, `upper`, `lower` or `litCentroid` | Replaces `limb`. `upper`, `center` and `lower` are the limbs. `litCentroid` is the Moon only. |
 | Context | `include` = `sun`, `phase` or `sun,phase` | Adds the Sun's position or the Moon's phase to each event or pass. |
+| Bearings | `azimuthRef` = `true` (default) or `magnetic` (`/v1/position`, `/v1/track`, `/v1/crossing`, `/v1/alignment`) | `magnetic` adds `azimuthMagnetic` next to every azimuth: azimuth − the WMM2025 declination at that result's own place and time (as `/v1/magnetic`), wrapped to [0, 360); `null` in a compass blackout zone. `azimuth` stays true. `/v1/day` reports no azimuths and does not take it. `conventions.azimuthRef` states the rule. |
 | Precision | `precision` = `full` (default) or `compact` (`/v1/crossing`) | `compact` rounds each row: time to the whole second, angles to 0.001°, `altitudeRate` to 0.00001°/min. `conventions.precision` states it. |
 
 The POST body of `/v1/alignment/search` uses the same names and value formats as the query parameters. The only difference

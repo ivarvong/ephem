@@ -29,13 +29,18 @@ import { isoMs } from "./time.ts"
 import { track } from "./track.ts"
 import { CONTEXT_CONVENTIONS, type Include, contextAt } from "./context.ts"
 import { type Aim, AIM_DEFINITIONS } from "./aim.ts"
+import { AZIMUTH_REF_CONVENTIONS, type AzimuthRef, magneticAzimuth, withMagnetic } from "./magnetic.ts"
 
 export interface SkyObserverInput {
   readonly lat: number
   readonly lon: number
   readonly height?: number | undefined
   readonly heightRef?: HeightRef | undefined
+  /** magnetic: every azimuth gets a sibling azimuthMagnetic (magnetic.ts); default true, response unchanged */
+  readonly azimuthRef?: AzimuthRef | undefined
 }
+const azimuthRefOut = (o: SkyObserverInput) =>
+  o.azimuthRef === "magnetic" ? { azimuthRef: AZIMUTH_REF_CONVENTIONS } : {}
 const geoOf = (o: SkyObserverInput) => {
   const h = observerHeights(o.lat, o.lon, o.height, o.heightRef)
   return { h, geo: { lat: o.lat, lon: o.lon, height: h.heightEllipsoid } }
@@ -92,8 +97,12 @@ export const positionRequest = (src: BlockSource, q: PositionRequest) => {
   return {
     time: r.time,
     observer: observerOut(q, h),
-    sun: r.sun,
-    moon: r.moon,
+    ...(q.azimuthRef === "magnetic"
+      ? (() => {
+          const at = { lat: q.lat, lon: q.lon, heightEllipsoid: h.heightEllipsoid, utcMs: q.utcMs }
+          return { sun: withMagnetic(r.sun, at), moon: withMagnetic(r.moon, at) }
+        })()
+      : { sun: r.sun, moon: r.moon }),
     conventions: {
       refraction: {
         model: REFRACTION_MODEL,
@@ -106,6 +115,7 @@ export const positionRequest = (src: BlockSource, q: PositionRequest) => {
       horizon: horizonOut(hz),
       geoid: geoidOut,
       rates: RATES,
+      ...azimuthRefOut(q),
     },
   }
 }
@@ -142,8 +152,21 @@ export const trackRequest = (src: BlockSource, q: TrackRequest) => {
     stepSeconds: q.stepSeconds,
     count: r.count,
     observer: observerOut(q, h),
-    sun: r.sun,
-    moon: r.moon,
+    ...(q.azimuthRef === "magnetic"
+      ? (() => {
+          const step = q.stepSeconds * 1000
+          const mag = (b: typeof r.sun) =>
+            withTrackMagnetic(b, (az, i) =>
+              magneticAzimuth(az, {
+                lat: q.lat,
+                lon: q.lon,
+                heightEllipsoid: h.heightEllipsoid,
+                utcMs: q.startMs + i * step,
+              }),
+            )
+          return { sun: mag(r.sun), moon: mag(r.moon) }
+        })()
+      : { sun: r.sun, moon: r.moon }),
     conventions: {
       refraction: {
         model: REFRACTION_MODEL,
@@ -155,8 +178,18 @@ export const trackRequest = (src: BlockSource, q: TrackRequest) => {
       },
       horizon: horizonOut(hz),
       geoid: geoidOut,
+      ...azimuthRefOut(q),
     },
   }
+}
+/** A columnar body track plus azimuthMagnetic (one per sample) right after azimuth. */
+const withTrackMagnetic = <B extends { azimuth: number[] }>(b: B, f: (az: number, i: number) => number | null) => {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(b)) {
+    out[k] = v
+    if (k === "azimuth") out.azimuthMagnetic = b.azimuth.map(f)
+  }
+  return out as B & { azimuthMagnetic: Array<number | null> }
 }
 
 // ─────────────── /v1/day ───────────────
@@ -271,11 +304,12 @@ export const compactCrossing = <
   C extends {
     time: string
     azimuth: number
+    azimuthMagnetic?: number | null
     altitude: number
     altitudeRate: number
     aimOffset?: number
     aimAngle?: number | null
-    sun?: { azimuth: number; altitude: number; apparentAltitude: number | null }
+    sun?: { azimuth: number; azimuthMagnetic?: number | null; altitude: number; apparentAltitude: number | null }
     phase?: { phaseAngle: number; illuminatedFraction: number; elongation: number; brightLimbAngle: number }
   },
 >(
@@ -284,6 +318,9 @@ export const compactCrossing = <
   ...c,
   time: secondIso(c.time),
   azimuth: r3(c.azimuth) % 360,
+  ...(c.azimuthMagnetic !== undefined
+    ? { azimuthMagnetic: c.azimuthMagnetic === null ? null : r3(c.azimuthMagnetic) % 360 }
+    : {}),
   altitude: r3(c.altitude),
   altitudeRate: r5(c.altitudeRate),
   ...(c.aimOffset !== undefined ? { aimOffset: r3(c.aimOffset) } : {}),
@@ -293,6 +330,9 @@ export const compactCrossing = <
         sun: {
           ...c.sun,
           azimuth: r3(c.sun.azimuth) % 360,
+          ...(c.sun.azimuthMagnetic !== undefined
+            ? { azimuthMagnetic: c.sun.azimuthMagnetic === null ? null : r3(c.sun.azimuthMagnetic) % 360 }
+            : {}),
           altitude: r3(c.sun.altitude),
           apparentAltitude: c.sun.apparentAltitude === null ? null : r3(c.sun.apparentAltitude),
         },
@@ -386,10 +426,23 @@ export const crossingRequest = (src: BlockSource, q: CrossingRequest): SkyResult
       : {
           crossings: r.crossings.map((c) => ({
             ...c,
-            ...contextAt(src, inc, geo, h.heightMsl, Date.parse(c.time), { dut1: q.dut1, temperature: T, pressure: P }),
+            ...contextAt(src, inc, geo, h.heightMsl, Date.parse(c.time), {
+              dut1: q.dut1,
+              temperature: T,
+              pressure: P,
+              azimuthRef: q.azimuthRef,
+            }),
           })),
         }
-  const rows = q.precision === "compact" ? { crossings: withCtx.crossings.map(compactCrossing) } : withCtx
+  const withMag =
+    q.azimuthRef === "magnetic"
+      ? {
+          crossings: withCtx.crossings.map((c) =>
+            withMagnetic(c, { lat: q.lat, lon: q.lon, heightEllipsoid: h.heightEllipsoid, utcMs: Date.parse(c.time) }),
+          ),
+        }
+      : withCtx
+  const rows = q.precision === "compact" ? { crossings: withMag.crossings.map(compactCrossing) } : withMag
   return { ok: crossingOut(q, h, rows, target, limb, profile, T, P) }
 }
 const crossingOut = (
@@ -430,6 +483,7 @@ const crossingOut = (
       geoid: geoidOut,
       ...(q.include && q.include.size ? { include: CONTEXT_CONVENTIONS } : {}),
       ...(q.precision === "compact" ? { precision: COMPACT_PRECISION } : {}),
+      ...azimuthRefOut(q),
     },
   }
 }
