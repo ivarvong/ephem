@@ -28,32 +28,38 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6 # uvx runs ruff and shfmt at the versions scripts/format.sh pins
       - run: pip install pyproj # the geodesic test's reference
-      # DE440 blocks outside the committed fixtures (data/jpl/README.md: git-ignored, CI fetches them), 8 144 B each by byte
-      # range: the testpo sample's, plus whatever the seeded random tests (core-parity, timeline) fetch through
-      # packages/core/test/helpers/blocks.ts. Cached across runs; a new key adds to the last set.
-      # Restore and save separately, the save even when a step fails: a cold cache means hundreds of serial JPL fetches inside
-      # the seeded tests (core-parity timed out at 120 s on the first cold run).
-      - uses: actions/cache/restore@v4
+      # DE440 blocks outside the committed fixtures (data/jpl/README.md: git-ignored, CI fetches them): blocks 3432-6860 cover
+      # the testpo sample (1850-2150) and core-parity's seeded instants (1900-01-02 .. 2150-12-30, + TT-UTC). One ranged
+      # request (3 429 x 8 144 B = 27.9 MB), split into blocks/<i>.bin, cached once; anything else the seeded tests ask for is
+      # fetched by packages/core/test/helpers/blocks.ts (CI="" on the test step).
+      - id: blocks
+        uses: actions/cache/restore@v4
         with:
           path: data/jpl/blocks
-          key: de440-blocks-${{ hashFiles('data/jpl/testpo_sample.json', 'packages/*/test/**/*.ts', 'packages/*/test/**/*.tsx') }}
-          restore-keys: de440-blocks-
-      - name: fetch DE440 testpo blocks
+          key: de440-blocks-3432-6860
+      - name: fetch DE440 blocks 3432-6860
+        if: steps.blocks.outputs.cache-hit != 'true'
         run: |
           mkdir -p data/jpl/blocks
-          python3 - <<'PY'
-          import json, subprocess, os
-          URL = "https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440"
-          REC, JD0 = 8144, 2287184.5
-          rows = json.load(open("data/jpl/testpo_sample.json"))
-          for i in sorted({int((r["jd"] - JD0) // 32) for r in rows}):
-              fn = f"data/jpl/blocks/{i}.bin"
-              if os.path.exists(fn) and os.path.getsize(fn) == REC:
-                  continue
-              a = (2 + i) * REC
-              subprocess.run(["curl", "-fsS", "--retry", "4", "-o", fn, "-r", f"{a}-{a + REC - 1}", URL], check=True)
-              assert os.path.getsize(fn) == REC, fn
+          A=3432 B=6860 REC=8144
+          curl -fsS --retry 4 -o "$RUNNER_TEMP/de440.part" -r "$(((2 + A) * REC))-$(((3 + B) * REC - 1))" \
+            https://ssd.jpl.nasa.gov/ftp/eph/planets/Linux/de440/linux_p1550p2650.440
+          python3 - "$RUNNER_TEMP/de440.part" "$A" "$B" "$REC" <<'PY'
+          import sys
+          path, a, b, rec = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+          data = open(path, "rb").read()
+          assert len(data) == (b - a + 1) * rec, len(data)
+          for i in range(a, b + 1):
+              open(f"data/jpl/blocks/{i}.bin", "wb").write(data[(i - a) * rec : (i - a + 1) * rec])
+          # the split must reproduce a committed fixture block byte for byte
+          fix = open("packages/core/test/fixtures/blocks/5443.bin", "rb").read()
+          assert open("data/jpl/blocks/5443.bin", "rb").read() == fix, "block offset is wrong"
           PY
+      - if: steps.blocks.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data/jpl/blocks
+          key: de440-blocks-3432-6860
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
@@ -63,8 +69,3 @@ jobs:
       - run: npm test
         env:
           CI: ""
-      - if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: data/jpl/blocks
-          key: de440-blocks-${{ hashFiles('data/jpl/testpo_sample.json', 'packages/*/test/**/*.ts', 'packages/*/test/**/*.tsx') }}-${{ github.run_id }}
