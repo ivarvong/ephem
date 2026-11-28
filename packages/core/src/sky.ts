@@ -18,6 +18,7 @@ import { position, RATE_METHOD } from "./position.ts"
 import {
   type HorizonProfile,
   DAY_THRESHOLDS,
+  MAX_CROSSING_WINDOW_DAYS,
   MAX_CROSSING_WINDOW_MS,
   crossing,
   day,
@@ -253,7 +254,62 @@ export interface CrossingRequest extends SkyObserverInput {
   readonly dut1?: number | undefined
   readonly include?: ReadonlySet<Include> | undefined // sun, phase: context per crossing
   readonly aim?: Aim | undefined // which point of the disc: center (default), upper, lower, litCentroid (Moon only)
+  readonly precision?: Precision | undefined // full (default) | compact: see COMPACT_PRECISION
 }
+export type Precision = "full" | "compact"
+/** precision=compact, stated in conventions.precision. Rounding to these steps keeps every value far inside the model's own
+ *  accuracy (a crossing is solved to a few ms; 0.001° is 3.6″). */
+export const COMPACT_PRECISION =
+  "compact: time to the nearest second; angles to 0.001°; altitudeRate to 0.00001°/min; illuminatedFraction to 0.0001"
+const r3 = (x: number) => +x.toFixed(3),
+  r4 = (x: number) => +x.toFixed(4),
+  r5 = (x: number) => +x.toFixed(5)
+const secondIso = (iso: string) =>
+  new Date(Math.round(Date.parse(iso) / 1000) * 1000).toISOString().replace(".000Z", "Z")
+/** One crossing row at precision=compact (pure; field order kept). */
+export const compactCrossing = <
+  C extends {
+    time: string
+    azimuth: number
+    altitude: number
+    altitudeRate: number
+    aimOffset?: number
+    aimAngle?: number | null
+    sun?: { azimuth: number; altitude: number; apparentAltitude: number | null }
+    phase?: { phaseAngle: number; illuminatedFraction: number; elongation: number; brightLimbAngle: number }
+  },
+>(
+  c: C,
+): C => ({
+  ...c,
+  time: secondIso(c.time),
+  azimuth: r3(c.azimuth) % 360,
+  altitude: r3(c.altitude),
+  altitudeRate: r5(c.altitudeRate),
+  ...(c.aimOffset !== undefined ? { aimOffset: r3(c.aimOffset) } : {}),
+  ...(c.aimAngle !== undefined ? { aimAngle: c.aimAngle === null ? null : r3(c.aimAngle) % 360 } : {}),
+  ...(c.sun
+    ? {
+        sun: {
+          ...c.sun,
+          azimuth: r3(c.sun.azimuth) % 360,
+          altitude: r3(c.sun.altitude),
+          apparentAltitude: c.sun.apparentAltitude === null ? null : r3(c.sun.apparentAltitude),
+        },
+      }
+    : {}),
+  ...(c.phase
+    ? {
+        phase: {
+          ...c.phase,
+          phaseAngle: r3(c.phase.phaseAngle),
+          illuminatedFraction: r4(c.phase.illuminatedFraction),
+          elongation: r3(c.phase.elongation),
+          brightLimbAngle: r3(c.phase.brightLimbAngle) % 360,
+        },
+      }
+    : {}),
+})
 /** Window from start/end or from a local date + tz; validation messages are the API's. */
 export const crossingWindow = (q: {
   start?: string | undefined
@@ -265,17 +321,20 @@ export const crossingWindow = (q: {
     byDate = q.date !== undefined || q.tz !== undefined
   if (byTime === byDate)
     return {
-      error:
-        "give the window as start and end (UTC, at most 31 days) or as date and tz (one local day): exactly one of the two",
+      error: `give the window as start and end (UTC, at most ${MAX_CROSSING_WINDOW_DAYS} days) or as date and tz (one local day): exactly one of the two`,
     }
   if (byTime) {
     if (q.start === undefined || q.end === undefined)
-      return { error: "start and end go together (UTC ISO-8601 with Z, at most 31 days apart)" }
+      return {
+        error: `start and end go together (UTC ISO-8601 with Z, at most ${MAX_CROSSING_WINDOW_DAYS} days apart)`,
+      }
     const a = Date.parse(q.start),
       b = Date.parse(q.end)
     if (!(b > a)) return { error: `end=${q.end} must be after start=${q.start}` }
     if (b - a > MAX_CROSSING_WINDOW_MS)
-      return { error: `start…end spans ${((b - a) / 86_400_000).toFixed(1)} days; at most 31 days per request` }
+      return {
+        error: `start…end spans ${((b - a) / 86_400_000).toFixed(1)} days; at most ${MAX_CROSSING_WINDOW_DAYS} days per request`,
+      }
     return { ok: { startMs: a, endMs: b } }
   }
   if (q.date === undefined || q.tz === undefined)
@@ -330,7 +389,8 @@ export const crossingRequest = (src: BlockSource, q: CrossingRequest): SkyResult
             ...contextAt(src, inc, geo, h.heightMsl, Date.parse(c.time), { dut1: q.dut1, temperature: T, pressure: P }),
           })),
         }
-  return { ok: crossingOut(q, h, withCtx, target, limb, profile, T, P) }
+  const rows = q.precision === "compact" ? { crossings: withCtx.crossings.map(compactCrossing) } : withCtx
+  return { ok: crossingOut(q, h, rows, target, limb, profile, T, P) }
 }
 const crossingOut = (
   q: CrossingRequest,
@@ -369,6 +429,7 @@ const crossingOut = (
       horizon: profile ? horizonOut({ kind: "profile", profile }) : null,
       geoid: geoidOut,
       ...(q.include && q.include.size ? { include: CONTEXT_CONVENTIONS } : {}),
+      ...(q.precision === "compact" ? { precision: COMPACT_PRECISION } : {}),
     },
   }
 }

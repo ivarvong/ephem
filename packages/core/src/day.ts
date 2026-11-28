@@ -341,7 +341,9 @@ export interface CrossingInput {
   /** litCentroid: the Moon's lit-area centroid (aim.ts) crosses instead of `limb` (which must then be center). */
   readonly aim?: "litCentroid" | undefined
 }
-export const MAX_CROSSING_WINDOW_MS = 31 * 86_400_000
+/** 366 days: a year of rise/set in one request (~1 s CPU for the costliest aim, measured 2026-11-28). */
+export const MAX_CROSSING_WINDOW_MS = 366 * 86_400_000
+export const MAX_CROSSING_WINDOW_DAYS = 366
 export const crossing = (src: BlockSource, input: CrossingInput) => {
   const look = looker(src, input.geo, input.dut1 ?? 0),
     s = limbSign(input.limb),

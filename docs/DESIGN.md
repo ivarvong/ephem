@@ -205,8 +205,11 @@ against Python's `zoneinfo` over 3 718 zone-days (§13.5).
 
 Every /v1/day response states these in `conventions` (limb, horizon kind/altitude/dip, refraction model/T/P/at-horizon,
 true limb altitude, the twilight/golden/blue thresholds, the geoid). **/v1/crossing** uses the same sampler and root finder
-for any altitude (true or apparent), limb and direction, over a start/end window (≤ 31 days) or a local date + tz, and gives
-each crossing's azimuth and altitude rate.
+for any altitude (true or apparent), limb and direction, over a start/end window (≤ 366 days) or a local date + tz, and gives
+each crossing's azimuth and altitude rate. A year is one request: the cost is linear in the window (5-minute grid), about
+0.7–1.1 s CPU for 366 days (Node 22, 2026-11-28; litCentroid the costliest), and the answer is cached immutably.
+`precision=compact` rounds each row (time to the second, angles to 0.001°), about 27% fewer bytes per crossing; the default
+is full float64 and unchanged.
 
 **Rates.** `altitudeRate`, `azimuthRate` (°/min) in /v1/position, /v1/alignment (per point) and /v1/crossing:
 analytic, one function (`topocentricRates`, observe.ts). d/dt of w = C·a in ITRS: Ċ·a = −Ω × w (Ω = dGAST/dt), and

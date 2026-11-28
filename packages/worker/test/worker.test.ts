@@ -172,6 +172,30 @@ describe("worker handler", () => {
       ).status,
     ).toBe(400)
   })
+  it("crossing: a year in one request; precision=compact keeps the 30-day reproducer under 8 KB (issue #4)", async () => {
+    const B = "/v1/crossing?lat=40.70&lon=-74.00&body=moon&altitude=0&altitudeType=apparent&aim=upper"
+    const text = async (p: string) => {
+      const r = await handler(new Request("http://x" + p))
+      return { status: r.status, body: await r.text() }
+    }
+    const month = B + "&start=2026-11-21T00:00:00Z&end=2026-12-21T00:00:00Z"
+    const full = await text(month),
+      compact = await text(month + "&precision=compact")
+    expect(full.status).toBe(200)
+    expect(compact.status).toBe(200)
+    expect(JSON.parse(compact.body).crossings.length).toBe(JSON.parse(full.body).crossings.length)
+    expect(new TextEncoder().encode(compact.body).length).toBeLessThan(8_000)
+    const year = await get(B + "&start=2026-11-21T00:00:00Z&end=2027-11-22T00:00:00Z&precision=compact")
+    expect(year.status).toBe(200)
+    expect(year.body.crossings.length).toBeGreaterThan(700)
+    const over = await get(B + "&start=2026-11-21T00:00:00Z&end=2027-11-22T00:00:01Z")
+    expect(over.status).toBe(400)
+    expect(over.body.message).toMatch(/at most 366 days per request/)
+    expect((await get(month + "&precision=low")).body).toMatchObject({
+      parameter: "precision",
+      allowed: ["full", "compact"],
+    })
+  }, 30_000)
   it("a date that is not on the calendar, or that the zone skipped, is a 400, not another day's answer (sweep 2026-10-31)", async () => {
     // Before: 2026-02-30 answered for 2026-03-02 under the label 2026-02-30; Pacific/Apia's skipped 2011-12-30 was a 200 with an empty day.
     for (const [date, tz, re] of [

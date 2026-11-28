@@ -23,7 +23,7 @@ curl 'https://ephem.ivar.workers.dev/v1/alignment?body=moon&targetLat=40.68925&t
 | Where are the Sun and Moon at an instant (default now)? | `GET /v1/position` |
 | What paths do they trace across the sky over hours or days? | `GET /v1/track` |
 | What happens on a local day: rise, set, transit, twilight, golden and blue hour? | `GET /v1/day` |
-| When does a body (or a limb, or the Moon's lit-area centroid) reach a given altitude or skyline? | `GET /v1/crossing` |
+| When does a body (or a limb, or the Moon's lit-area centroid) reach a given altitude or skyline, over up to a year? | `GET /v1/crossing` |
 | Where do I stand so the body sits on a landmark, at each instant? Or, from a fixed spot, when does it pass? | `GET /v1/alignment` |
 | Every pass over a date range during which that standing point lies inside an area I can stand in | `POST /v1/alignment/search` |
 | Does the sight line from my eye to the landmark clear the terrain or obstacles between us? | `GET /v1/sightline` |
@@ -56,6 +56,7 @@ stable; after that, breaking changes go to `/v2`. Unprefixed paths (`/position`)
 | Refraction | `temperature` (°C), `pressure` (hPa), `horizon` (`sea`, `geometric` or degrees), `horizonProfile` (`az:el,…`), `dut1` | Every sky endpoint uses one refraction model. |
 | Which point of the disc | `aim` = `center`, `upper`, `lower` or `litCentroid` | Replaces `limb`. `upper`, `center` and `lower` are the limbs. `litCentroid` is the Moon only. |
 | Context | `include` = `sun`, `phase` or `sun,phase` | Adds the Sun's position or the Moon's phase to each event or pass. |
+| Precision | `precision` = `full` (default) or `compact` (`/v1/crossing`) | `compact` rounds each row: time to the whole second, angles to 0.001°, `altitudeRate` to 0.00001°/min. `conventions.precision` states it. |
 
 The POST body of `/v1/alignment/search` uses the same names and value formats as the query parameters. The only difference
 is `region`, which is GeoJSON or a bbox.
