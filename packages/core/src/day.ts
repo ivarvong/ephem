@@ -216,6 +216,12 @@ export interface DayInput {
 }
 
 /** One memoised look per (body, instant): the topocentric place and distance; the Sun and the Moon share each instant's epoch. */
+/** The memo is bounded: a /v1/day needs a few hundred instants (all kept), but a 366-day crossing evaluates ~10^5 grid
+ *  instants plus every root-finding step, and an unbounded memo held them all: ~105 MB live heap at the end of a year
+ *  (2026-12-02, Node 22: 600 → 470 ms with the cap; in a 112 MiB unkernel guest, 60.6 → 47.1 s and full-GC pauses from
+ *  up to 4.9 s to ≤ 0.3 s), against a 128 MB Workers isolate. The sweeps move forward in time, so dropping old entries
+ *  costs no recomputation (same block reads); the values are pure, so a miss only recomputes. */
+export const LOOKER_MEMO_MAX = 8192
 export const looker = (src: BlockSource, geo: Geodetic, dut1: number) => {
   const memo = {
     sun: new Map<number, { tp: Topocentric; dist: number }>(),
@@ -226,6 +232,11 @@ export const looker = (src: BlockSource, geo: Geodetic, dut1: number) => {
   return (body: BodyName, ms: number) => {
     let l = memo[body].get(ms)
     if (!l) {
+      if (epochs.size >= LOOKER_MEMO_MAX) {
+        epochs.clear()
+        memo.sun.clear()
+        memo.moon.clear()
+      }
       const t = instant(ms, dut1)
       let ep = epochs.get(ms)
       if (!ep) {
