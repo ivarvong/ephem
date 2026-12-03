@@ -2,6 +2,7 @@
 // full answer rounded, nothing else.
 import { describe, expect, it } from "vitest"
 import { COMPACT_PRECISION, compactCrossing, crossingRequest, crossingWindow } from "../src/sky.ts"
+import { crossingGrid, looker } from "../src/day.ts"
 import { diskBlocks } from "./helpers/blocks.ts"
 
 const DAY = 86_400_000,
@@ -80,5 +81,18 @@ describe("crossing: precision=compact", () => {
       aimOffset: 0.267,
       aimAngle: null,
     })
+  })
+})
+
+describe("crossing: a grid looker", () => {
+  it("returns the looks a plain looker computes, on the grid and off it, in any order", () => {
+    const geo = { lat: 40.7, lon: -74, height: 10 },
+      g = crossingGrid(S, S + 2 * DAY)
+    const plain = looker(diskBlocks, geo, 0),
+      gridded = looker(diskBlocks, geo, 0, g)
+    const ts = [...Array.from({ length: 600 }, (_, i) => S + i * 300_000), S + 2 * DAY, S + 1234.5, S + 7 * 300_000 + 1]
+    for (const pass of [0, 1])
+      for (const t of pass ? ts.toReversed() : ts)
+        for (const body of ["sun", "moon"] as const) expect(gridded(body, t)).toEqual(plain(body, t))
   })
 })

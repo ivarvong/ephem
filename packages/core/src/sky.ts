@@ -23,6 +23,7 @@ import {
   azimuthArc,
   azimuthCrossing,
   crossing,
+  crossingLooker,
   day,
   localDay,
   parseProfile,
@@ -503,7 +504,11 @@ const azimuthCrossingRequest = (src: BlockSource, q: CrossingRequest, limb: Limb
   if (hz && hz.altitude < REFRACTION_FLOOR)
     return { error: floorError("the horizon", hz.altitude, h.heightMsl) } as const
   const litC = q.aim === "litCentroid" ? { aim: "litCentroid" as const } : {}
+  // With a horizon, the rise/set sweep for azimuthRange samples the same grid as the azimuth sweep: one looker keeps the
+  // grid's looks, so the second sweep reads them (366 days: ~1.9 → ~1.0× a single sweep's CPU).
+  const look = hz === null ? undefined : crossingLooker(src, geo, q.dut1 ?? 0, q.startMs, q.endMs)
   const all = azimuthCrossing(src, {
+    look,
     startMs: q.startMs,
     endMs: q.endMs,
     geo,
@@ -527,6 +532,7 @@ const azimuthCrossingRequest = (src: BlockSource, q: CrossingRequest, limb: Limb
       ? null
       : (() => {
           const rs = crossing(src, {
+            look,
             startMs: q.startMs,
             endMs: q.endMs,
             geo,

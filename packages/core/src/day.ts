@@ -222,37 +222,108 @@ export interface DayInput {
  *  up to 4.9 s to ≤ 0.3 s), against a 128 MB Workers isolate. The sweeps move forward in time, so dropping old entries
  *  costs no recomputation (same block reads); the values are pure, so a miss only recomputes. */
 export const LOOKER_MEMO_MAX = 8192
-export const looker = (src: BlockSource, geo: Geodetic, dut1: number) => {
+/** An altitude crossing sweep never looks at an instant twice except right away (the Moon, then the Sun, at one instant
+ *  for litCentroid), so its memo is small: 8 192 retained looks (each with its epoch's matrices) only fed the GC. The
+ *  azimuth sweep keeps LOOKER_MEMO_MAX: it re-reads every root after filtering them, and a miss there re-seeds the
+ *  light-time iteration, which moved a near-zenith row by 1e-11° (bit-identical answers are the bar for a perf change). Measured 2026-12-03, Node 24 with Workers-like GC (--single-threaded-gc --max-semi-space-size=1): a
+ *  366-day Moon crossing 406 → 373 ms; prod profile of 62b02d5e: GC 29 % of an Api isolate's samples under year crossings. */
+export const CROSSING_MEMO_MAX = 64
+/** The sampling grid `crossings(f, t0, t1, step)` evaluates: t0, t0 + step, … (< t1), then t1. */
+export interface Grid {
+  readonly t0: number
+  readonly t1: number
+  readonly step: number
+}
+const TP_FIELDS = 6 // altitude, azimuth, rightAscension, declination, hourAngle, dist
+/** `grid`: also keep every look at an instant of that grid, in typed arrays (6 doubles per body and instant, ~5 MB per body
+ *  for 366 days at 5 min; no per-entry objects for the GC to trace), so a second sweep over the same grid (crossing?azimuth=
+ *  with a horizon: the azimuth sweep, then the rise/set sweep for azimuthRange) reads them instead of recomputing ~10^5
+ *  looks. Values are bit-identical to a recomputation (the same doubles, stored). */
+export const looker = (
+  src: BlockSource,
+  geo: Geodetic,
+  dut1: number,
+  grid?: Grid,
+  memoMax: number = LOOKER_MEMO_MAX,
+) => {
   const memo = {
     sun: new Map<number, { tp: Topocentric; dist: number }>(),
     moon: new Map<number, { tp: Topocentric; dist: number }>(),
   }
   const epochs = new Map<number, Epoch>(),
     lt = { sun: 0, moon: 0 }
+  const gn = grid ? Math.ceil((grid.t1 - grid.t0) / grid.step) + 1 : 0 // the last slot is t1
+  const gridAt = (ms: number): number => {
+    if (!grid) return -1
+    if (ms === grid.t1) return gn - 1
+    const k = (ms - grid.t0) / grid.step
+    return Number.isInteger(k) && k >= 0 && k < gn - 1 ? k : -1
+  }
+  const gv = { sun: null as Float64Array | null, moon: null as Float64Array | null },
+    gHave = { sun: null as Uint8Array | null, moon: null as Uint8Array | null }
+  const compute = (body: BodyName, ms: number) => {
+    if (epochs.size >= memoMax) {
+      epochs.clear()
+      memo.sun.clear()
+      memo.moon.clear()
+    }
+    const t = instant(ms, dut1)
+    let ep = epochs.get(ms)
+    if (!ep) {
+      ep = epochAt(src, t)
+      epochs.set(ms, ep)
+    }
+    const f = frameAt(src, t, geo, ep),
+      a = apparent(src, f, body, lt[body])
+    lt[body] = a.lt
+    return { tp: topocentric(f, a.v), dist: a.distanceKm }
+  }
   return (body: BodyName, ms: number) => {
+    const k = gridAt(ms)
+    if (k >= 0) {
+      let v = gv[body],
+        have = gHave[body]
+      if (!v || !have) {
+        v = gv[body] = new Float64Array(gn * TP_FIELDS)
+        have = gHave[body] = new Uint8Array(gn)
+      }
+      const o = k * TP_FIELDS
+      if (have[k])
+        return {
+          tp: {
+            altitude: v[o]!,
+            azimuth: v[o + 1]!,
+            rightAscension: v[o + 2]!,
+            declination: v[o + 3]!,
+            hourAngle: v[o + 4]!,
+          },
+          dist: v[o + 5]!,
+        }
+      const l = memo[body].get(ms) ?? compute(body, ms)
+      memo[body].set(ms, l)
+      v[o] = l.tp.altitude
+      v[o + 1] = l.tp.azimuth
+      v[o + 2] = l.tp.rightAscension
+      v[o + 3] = l.tp.declination
+      v[o + 4] = l.tp.hourAngle
+      v[o + 5] = l.dist
+      have[k] = 1
+      return l
+    }
     let l = memo[body].get(ms)
     if (!l) {
-      if (epochs.size >= LOOKER_MEMO_MAX) {
-        epochs.clear()
-        memo.sun.clear()
-        memo.moon.clear()
-      }
-      const t = instant(ms, dut1)
-      let ep = epochs.get(ms)
-      if (!ep) {
-        ep = epochAt(src, t)
-        epochs.set(ms, ep)
-      }
-      const f = frameAt(src, t, geo, ep),
-        a = apparent(src, f, body, lt[body])
-      lt[body] = a.lt
-      l = { tp: topocentric(f, a.v), dist: a.distanceKm }
+      l = compute(body, ms)
       memo[body].set(ms, l)
     }
     return l
   }
 }
 type Look = ReturnType<typeof looker>
+/** The grid every crossing sweep over [startMs, endMs] samples (`crossings(f, startMs, endMs, SAMPLE_MS)`). */
+export const crossingGrid = (startMs: number, endMs: number): Grid => ({ t0: startMs, t1: endMs, step: SAMPLE_MS })
+/** A looker for crossing sweeps over [startMs, endMs] that share one grid (the grid's looks kept). */
+export const crossingLooker = (src: BlockSource, geo: Geodetic, dut1: number, startMs: number, endMs: number) =>
+  looker(src, geo, dut1, crossingGrid(startMs, endMs))
 
 /** True altitude and azimuth of the limb `s` (+1 upper, −1 lower, 0 centre): the centre moved by r along the local vertical
  *  (aimVector's definition). Past the zenith (or nadir) that great circle comes down the other side, at the opposite azimuth. */
@@ -359,6 +430,8 @@ export interface CrossingInput {
   readonly target: CrossingTarget
   /** litCentroid: the Moon's lit-area centroid (aim.ts) crosses instead of `limb` (which must then be center). */
   readonly aim?: "litCentroid" | undefined
+  /** A looker for the same observer and dut1 to share (one built with `crossingGrid` keeps the grid's looks). */
+  readonly look?: Look | undefined
 }
 /** 366 days: a year of rise/set in one request (~1 s CPU for the costliest aim, measured 2026-11-28). */
 export const MAX_CROSSING_WINDOW_MS = 366 * 86_400_000
@@ -393,7 +466,7 @@ const aimPointAt = (
       }
 }
 export const crossing = (src: BlockSource, input: CrossingInput) => {
-  const look = looker(src, input.geo, input.dut1 ?? 0),
+  const look = input.look ?? looker(src, input.geo, input.dut1 ?? 0, undefined, CROSSING_MEMO_MAX),
     s = limbSign(input.limb),
     tg = input.target,
     body = input.body
@@ -473,12 +546,13 @@ export interface AzimuthCrossingInput {
   readonly azimuth: number // degrees true, [0, 360)
   readonly temperature: number
   readonly pressure: number
+  readonly look?: Look | undefined
 }
 /** Roots of the signed azimuth difference on the crossing grid; the ±180° wraps (where the difference jumps from +180 to −180,
  *  not through 0) are discarded, as /v1/alignment's fixed-spot passes do. Limbs along the vertical share the centre's azimuth;
  *  litCentroid has its own. apparentAltitude is the aimed point's, null below the refraction model's floor. */
 export const azimuthCrossing = (src: BlockSource, input: AzimuthCrossingInput) => {
-  const look = looker(src, input.geo, input.dut1 ?? 0),
+  const look = input.look ?? looker(src, input.geo, input.dut1 ?? 0),
     point = aimPointAt(look, input.body, input.limb, input.aim)
   const dAz = (ms: number) => ((point(ms).az - input.azimuth + 540) % 360) - 180
   const rows = crossings(dAz, input.startMs, input.endMs, SAMPLE_MS)
