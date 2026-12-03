@@ -42,7 +42,7 @@ fails loudly rather than returning a partial result).
 | Tool | What it gives you |
 | --- | --- |
 | `python3 trace.py <traceId>` / `--latest <path>` / `--jsonrpc-id <id>` | One request: invocation CPU/wall/outcome, the Effect span tree rebuilt from `effect.parent_id`, and the runtime's spans (fetch, jsRpc, R2). The front door and an Api invocation it called are two traces sharing one cf-ray. `--jsonrpc-id` finds one MCP message (the probe's ids are `<run>-<step>`). |
-| `python3 cpu-by-version.py [--minutes 30] [--path /v1/alignment] [--version <id>] [--entrypoint Api] [--from ISO --to ISO] [--json out]` | CPU and wall p50/p90/p99 and CPU sum per (version, entrypoint, path, status). Entrypoints: `default` (front door), `Api`, `BlockStore`, `MetarFeed`, `Og`. `--path` is a server-side filter; `--from/--to` read the window in full. Wall includes waitUntil (the Basin send). The A/B tool. |
+| `python3 cpu-by-version.py [--minutes 30] [--path /v1/alignment] [--version <id>] [--entrypoint Api] [--from ISO --to ISO] [--json out]` | CPU and wall p50/p90/p99/p999/max and CPU sum per (version, entrypoint, path, status); p999 only at n ≥ 1 000 (`-` below: it would be the max); BlockStore paths fold to one row per route. For a tail use `--from/--to` (read in full, no 1 000-row cap). Entrypoints: `default` (front door), `Api`, `BlockStore`, `MetarFeed`, `Og`. `--path` is a server-side filter; `--from/--to` read the window in full. Wall includes waitUntil (the Basin send). The A/B tool. |
 | `scripts/obs/profile.sh <version uuid> [cpu\|heap] [ms]` | Drives `load.sh`, captures a prod profile of that exact version, symbolizes it (`symbolize.py`), prints the top. Files in `profiles/` (gitignored). See "Profile". |
 | `python3 queue_wait.py --from ISO --to ISO [--path /v1/position] [--over 20] [--version id] [--json out]` | Server-side wait before the handler ran (Effect request span start − runtime request span start), per request, tagged **new isolate** or **busy isolate**. Use it instead of client p99 for "did X slow Y down". `--path /internal/alignment-search-window` for search windows. |
 | `python3 cold-split.py --from ISO --to ISO [--route track] [--json out]` | Api CPU by isolate warmth (`ephem.isolate_computes`: 1 = the isolate's first computation) and the pre-router gap (isolate start-up). |
@@ -331,6 +331,11 @@ stops the run. Writes `load-runs/<run>.json`.
 | `search` | `POST /v1/alignment/search`, 12-month Brooklyn Bridge Park scan at a fresh target height |
 | `mixed` | position 40, warm 30, track 15, weather 14, search 1 (`--mix` to change) |
 
+The table's p999 comes from the same histogram, only at ≥ 1 000 requests per row (`-` below). **Client tails are
+not server tails:** two runs on 2026-12-03 (L20261203T172520Z-fovc, …T173537Z-rrwg) had every region and kind stall up to
+~6.5 s at the same seconds while server e2e for the same rays stayed normal (load-check section 3: client − server > 200
+ms); read p99/p999 latency from server e2e (load-check, or spans joined over the whole window), not the client table.
+
 Cold keys come from a PRNG seeded by the run id and shard, so they are new every run. Every request carries
 `x-ephem-load: <run>` (o11y: `$workers.event.request.headers.x-ephem-load`; Basin rows `synthetic = true`). The live gate
 counts load traffic as traffic.
@@ -372,6 +377,9 @@ build.
   `node:inspector/promises`, `Profiler.setSamplingInterval` 50 µs around exactly the first K requests (prod fresh-isolate
   CPU ran ~4× Node's). A steady-state Node bench measures a JIT prod Api isolates rarely reach.
 - **Compare like with like:** two profiles only under the same load; for A/B numbers use `cpu-by-version.py`.
+- **Workers-like GC in Node:** `node --single-threaded-gc --max-semi-space-size=1 --cpu-prof --cpu-prof-interval 50 …`
+  gave a GC share (22 %) close to prod's Api isolate under year crossings (29 %, 62b02d5e-cpu-xing-20261203T170450Z);
+  default Node flags show 7 % and hide allocation cost. Bench allocation changes with these flags.
 - **Source maps.** cf uploads the bundle's map and Cloudflare applies it to locations (`../core/src/block.ts:61`), but
   function names stay minified (`keepNames: false`, see "Gotchas"); each frame's line is the function's definition line,
   so `symbolize.py` reads the name from the source there. A frame at `index.js:1:<col>` is unmapped bundler code: build
@@ -696,6 +704,9 @@ The latest measurement of each, with its version. Older and superseded numbers: 
 | 10 identical cold `/v1/day` | 1 MISS + 9 HIT | d489af37 |
 | `/og.png` | MISS 1.3–1.6 s, HIT 0.14 s client; PNG ~166 KB | b4694777 smoke |
 | CPU per cold 12-month park scan | 500–519 ms (Σ 14 windows + merge) | 8413211a (2026-10-30) |
+| server e2e, every request, 120 req/s mixed + crossing load (runtime span start → Effect span end) p50 / p99 / p999 / max | position 0 / 1 / 14 / 703 (n 14 998); track 19 / 195 / 419 / 1 638 (n 9 094); day 4 / 15 / 132 / 953; alignment 4 / 15 / 60 / 902; weather 3 / 13 / 53 / 1 204. Before (62b02d5e): track p999 533, max 2 981 | 7796b733, L20261203T173537Z-rrwg (62b02d5e: …T170624Z-ku28) |
+| `/v1/track` p999 causes | 62b02d5e: cold geoid band at an APAC tier (R2 500–970 ms, #16); 7796b733: Api isolate busy with a year crossing (wait 0.5–1.6 s, #17) | same runs |
+| 366-day `/v1/crossing` Api CPU p50 (n ≈ 45 each) | altitude 720 → 580 ms; altitude litCentroid 1 298 → 961; azimuth 804 → 786; azimuth+horizon 1 631 → 798; +litCentroid 2 429 → 1 424 (max 5 347 → 3 026); +azimuthRef=magnetic 1 714 → 978 | 62b02d5e → 7796b733 (b3734c2 + 12ff493) |
 
 ## Client disconnects
 
