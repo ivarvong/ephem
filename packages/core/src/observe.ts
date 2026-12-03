@@ -24,8 +24,23 @@ export interface Geodetic {
   readonly height: number
 } // deg, deg, metres above ellipsoid
 
-/** WGS-84 geodetic → Earth-fixed (ITRS) position, km. */
+/** WGS-84 geodetic → Earth-fixed (ITRS) position, km. The last observer's answer is kept: a sweep asks for the same
+ *  Geodetic object at every instant (frameAt, topocentric), and the result is a pure function of it. */
+let itrsKey: Geodetic | null = null,
+  itrsLat = NaN,
+  itrsLon = NaN,
+  itrsH = NaN,
+  itrsVal: Vec3 = [0, 0, 0]
 export const itrsOf = (g: Geodetic): Vec3 => {
+  if (g === itrsKey && g.lat === itrsLat && g.lon === itrsLon && g.height === itrsH) return itrsVal
+  itrsVal = itrsCompute(g)
+  itrsKey = g
+  itrsLat = g.lat
+  itrsLon = g.lon
+  itrsH = g.height
+  return itrsVal
+}
+const itrsCompute = (g: Geodetic): Vec3 => {
   const la = g.lat * DEG,
     lo = g.lon * DEG,
     h = g.height / 1000
@@ -36,8 +51,21 @@ export const itrsOf = (g: Geodetic): Vec3 => {
     (N * (1 - E2) + h) * Math.sin(la),
   ]
 }
-/** Local up / north / east unit vectors in ITRS (geodetic normal). */
-export const enuOf = (g: Geodetic): { up: Vec3; north: Vec3; east: Vec3 } => {
+/** Local up / north / east unit vectors in ITRS (geodetic normal); the last observer's answer is kept, as itrsOf. */
+type Enu = { readonly up: Vec3; readonly north: Vec3; readonly east: Vec3 }
+let enuKey: Geodetic | null = null,
+  enuLat = NaN,
+  enuLon = NaN,
+  enuVal: Enu = { up: [0, 0, 1], north: [0, 1, 0], east: [1, 0, 0] }
+export const enuOf = (g: Geodetic): Enu => {
+  if (g === enuKey && g.lat === enuLat && g.lon === enuLon) return enuVal
+  enuVal = enuCompute(g)
+  enuKey = g
+  enuLat = g.lat
+  enuLon = g.lon
+  return enuVal
+}
+const enuCompute = (g: Geodetic): Enu => {
   const la = g.lat * DEG,
     lo = g.lon * DEG
   return {

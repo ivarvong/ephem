@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest"
 import { COMPACT_PRECISION, compactCrossing, crossingRequest, crossingWindow } from "../src/sky.ts"
 import { crossingGrid, looker } from "../src/day.ts"
+import { bodySsb, moonSsb, sunSsb } from "../src/ephemeris.ts"
 import { diskBlocks } from "./helpers/blocks.ts"
 
 const DAY = 86_400_000,
@@ -94,5 +95,16 @@ describe("crossing: a grid looker", () => {
     for (const pass of [0, 1])
       for (const t of pass ? ts.toReversed() : ts)
         for (const body of ["sun", "moon"] as const) expect(gridded(body, t)).toEqual(plain(body, t))
+  })
+})
+
+describe("the light-time loop's position path", () => {
+  it("bodySsb is bit-identical to sunSsb / moonSsb(…, false).pos (no allocation, same operations)", () => {
+    for (let i = 0; i < 2000; i++) {
+      const jd = 2461365.5 + (i * 366) / 2000 + i * 1e-7
+      expect(bodySsb(diskBlocks, "sun", jd)).toEqual(sunSsb(diskBlocks, jd, false).pos)
+      expect(bodySsb(diskBlocks, "moon", jd)).toEqual(moonSsb(diskBlocks, jd, false).pos)
+      expect(bodySsb(diskBlocks, "moon", jd)).toEqual(moonSsb(diskBlocks, jd).pos)
+    }
   })
 })

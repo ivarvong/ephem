@@ -91,9 +91,15 @@ const series = (f: number[], o: number, n: number, withVel: boolean): void => {
   sv = v
 }
 
-/** Position (and velocity) of `body` at `jdTdb` from the block that covers it. Throws RangeError if the block does not.
- *  `withVel = false` skips the derivative series (velocity reads zero); positions are bit-identical either way. */
-export const evalBlock = (block: ArrayBuffer, body: BodyIndex, jdTdb: number, withVel = true): State => {
+// The last evaluation's state (km, km/day), written by evalInto: evalBlock wraps it in a State, evalBlockPos copies the position
+// out without allocating (the light-time loop's hot path).
+let ox = 0,
+  oy = 0,
+  oz = 0,
+  ovx = 0,
+  ovy = 0,
+  ovz = 0
+const evalInto = (block: ArrayBuffer, body: BodyIndex, jdTdb: number, withVel: boolean): void => {
   if (block.byteLength !== DE440.recBytes)
     throw new RangeError(`block is ${block.byteLength} B, expected ${DE440.recBytes}`)
   let f = coeffs.get(block)
@@ -127,17 +133,30 @@ export const evalBlock = (block: ArrayBuffer, body: BodyIndex, jdTdb: number, wi
   if (withVel) for (let k = 2; k < n; k++) dT[k] = 2 * T[k - 1]! + 2 * tc * dT[k - 1]! - dT[k - 2]!
   const velScale = 2 / subDays // d(tc)/d(day)
   series(f, base, n, withVel)
-  const x = sp,
-    vx = sv * velScale
+  ox = sp
+  ovx = sv * velScale
   series(f, base + n, n, withVel)
-  const y = sp,
-    vy = sv * velScale
-  let z = 0,
-    vz = 0
+  oy = sp
+  ovy = sv * velScale
+  oz = 0
+  ovz = 0
   if (nc === 3) {
     series(f, base + 2 * n, n, withVel)
-    z = sp
-    vz = sv * velScale
+    oz = sp
+    ovz = sv * velScale
   }
-  return { pos: [x, y, z], vel: [vx, vy, vz] }
+}
+/** Position (and velocity) of `body` at `jdTdb` from the block that covers it. Throws RangeError if the block does not.
+ *  `withVel = false` skips the derivative series (velocity reads zero); positions are bit-identical either way. */
+export const evalBlock = (block: ArrayBuffer, body: BodyIndex, jdTdb: number, withVel = true): State => {
+  evalInto(block, body, jdTdb, withVel)
+  return { pos: [ox, oy, oz], vel: [ovx, ovy, ovz] }
+}
+/** Position only, into `posOut` (overwritten by the next call): no allocation. Bit-identical to evalBlock(…).pos. */
+export const posOut: [number, number, number] = [0, 0, 0]
+export const evalBlockPos = (block: ArrayBuffer, body: BodyIndex, jdTdb: number): void => {
+  evalInto(block, body, jdTdb, false)
+  posOut[0] = ox
+  posOut[1] = oy
+  posOut[2] = oz
 }

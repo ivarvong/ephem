@@ -1,6 +1,6 @@
 // Barycentric states from DE440 blocks. The caller owns I/O: it supplies a BlockSource that returns
 // the 8 144-byte record for a block index synchronously (prefetched for the instants it will ask about).
-import { Body, DE440, blockIndex, evalBlock, type State } from "./block.ts"
+import { Body, DE440, blockIndex, evalBlock, evalBlockPos, posOut, type State } from "./block.ts"
 import { add, scale, sub, type Vec3 } from "./linalg.ts"
 
 export type BlockSource = (index: number) => ArrayBuffer
@@ -31,8 +31,23 @@ export const nutation = (src: BlockSource, jdTdb: number): readonly [number, num
 }
 
 export type BodyName = "sun" | "moon"
-export const bodySsb = (src: BlockSource, body: BodyName, jdTdb: number): Vec3 =>
-  (body === "sun" ? sunSsb(src, jdTdb, false) : moonSsb(src, jdTdb, false)).pos
+/** Barycentric position (km) of the Sun or the Moon: what the light-time loop asks for at every step. One allocation (the
+ *  answer); bit-identical to (sunSsb | moonSsb)(src, jdTdb, false).pos: the same operations in the same order. */
+export const bodySsb = (src: BlockSource, body: BodyName, jdTdb: number): Vec3 => {
+  // src is asked once per evaluation, as `at` does (an instrumented source counts the reads)
+  if (body === "sun") {
+    evalBlockPos(src(blockIndex(jdTdb)), Body.Sun, jdTdb)
+    return [posOut[0], posOut[1], posOut[2]]
+  }
+  evalBlockPos(src(blockIndex(jdTdb)), Body.Moon, jdTdb)
+  const mx = posOut[0],
+    my = posOut[1],
+    mz = posOut[2]
+  evalBlockPos(src(blockIndex(jdTdb)), Body.EMB, jdTdb)
+  const k = 1 / (1 + DE440.emrat)
+  // earthFrom: emb − moon·k; then moonSsb: earth + moon
+  return [posOut[0] - mx * k + mx, posOut[1] - my * k + my, posOut[2] - mz * k + mz]
+}
 
 /** Block indices needed to evaluate anything in [jdTdbFrom, jdTdbTo] (inclusive), with light-time margin. */
 export const blocksFor = (jdTdbFrom: number, jdTdbTo: number): number[] => {
