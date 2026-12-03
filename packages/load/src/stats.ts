@@ -154,9 +154,18 @@ export interface KindSummary {
   served: Counts
   versions: Counts
   pinMiss: number
-  ms: { p50: number | null; p90: number | null; p99: number | null; max: number | null; mean: number | null }
+  ms: {
+    p50: number | null
+    p90: number | null
+    p99: number | null
+    /** null below P999_MIN_N requests: a p999 of a few hundred is just the max. */
+    p999: number | null
+    max: number | null
+    mean: number | null
+  }
   sample?: Array<[string, number, number, number]>
 }
+export const P999_MIN_N = 1000
 export const summarize = (s: KindStats, withSample: boolean): KindSummary => ({
   offered: s.offered,
   dropped: s.dropped,
@@ -172,6 +181,7 @@ export const summarize = (s: KindStats, withSample: boolean): KindSummary => ({
     p50: quantile(s.hist, 0.5),
     p90: quantile(s.hist, 0.9),
     p99: quantile(s.hist, 0.99),
+    p999: s.hist.n >= P999_MIN_N ? quantile(s.hist, 0.999) : null,
     max: s.hist.n ? Math.round(s.hist.max) : null,
     mean: s.hist.n ? Math.round((s.hist.sum / s.hist.n) * 10) / 10 : null,
   },

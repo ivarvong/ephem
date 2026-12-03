@@ -156,7 +156,14 @@ type Summary = {
   served: Record<string, number>
   versions: Record<string, number>
   pinMiss: number
-  ms: { p50: number | null; p90: number | null; p99: number | null; max: number | null; mean: number | null }
+  ms: {
+    p50: number | null
+    p90: number | null
+    p99: number | null
+    p999?: number | null
+    max: number | null
+    mean: number | null
+  }
 }
 const top = (c: Record<string, number>, n = 3) =>
   Object.entries(c)
@@ -188,6 +195,7 @@ function table(rep: any): string {
     "p50",
     "p90",
     "p99",
+    "p999",
     "max",
     "HIT",
     "answered in",
@@ -209,6 +217,7 @@ function table(rep: any): string {
         f(s.ms.p50),
         f(s.ms.p90),
         f(s.ms.p99),
+        f(s.ms.p999 ?? null),
         f(s.ms.max),
         pct(s.cache, "HIT"),
         top(s.served),
@@ -227,6 +236,7 @@ function table(rep: any): string {
       f(s.ms.p50),
       f(s.ms.p90),
       f(s.ms.p99),
+      f(s.ms.p999 ?? null),
       f(s.ms.max),
       pct(s.cache, "HIT"),
       top(s.served, 4),

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { add, hist, kindStats, mergeHist, quantile, record } from "../src/stats.ts"
+import { P999_MIN_N, add, hist, kindStats, mergeHist, quantile, record, summarize } from "../src/stats.ts"
 import {
   KINDS,
   LIMITS,
@@ -210,7 +210,7 @@ describe("stats", () => {
     expect(a.max).toBe(all.max)
     expect(a.sum).toBeCloseTo(all.sum, 6)
     xs.sort((x, y) => x - y)
-    for (const q of [0.5, 0.9, 0.99]) {
+    for (const q of [0.5, 0.9, 0.99, 0.999]) {
       const exact = xs[Math.ceil(q * xs.length) - 1]!
       expect(Math.abs(quantile(a, q)! - exact) / exact).toBeLessThan(0.011)
     }
@@ -226,5 +226,14 @@ describe("stats", () => {
     )
     expect(s).toMatchObject({ completed: 3, ok: 2, pinMiss: 1, errors: { timeout: 1 }, served: { EWR: 2 } })
     expect(s.hist.n).toBe(2)
+  })
+  it("p999 only from P999_MIN_N requests on (below that it would just be the max)", () => {
+    const s = kindStats()
+    for (let i = 0; i < P999_MIN_N - 1; i++)
+      record(s, { status: 200, ms: 10 + (i % 50), at: i, ray: null, colo: "EWR", cache: null, version: "v" }, "v")
+    expect(summarize(s, false).ms.p999).toBeNull()
+    record(s, { status: 200, ms: 900, at: 0, ray: null, colo: "EWR", cache: null, version: "v" }, "v")
+    expect(summarize(s, false).ms.p999).toBeGreaterThanOrEqual(59)
+    expect(summarize(s, false).ms.p999).toBeLessThan(900)
   })
 })

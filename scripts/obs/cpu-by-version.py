@@ -1,4 +1,4 @@
-"""CPU / wall percentiles per (version, entrypoint, path, status) from prod invocation events.
+"""CPU / wall percentiles (p50 / p90 / p99 / p999 / max) per (version, entrypoint, path, status) from prod invocation events.
 
     python3 scripts/obs/cpu-by-version.py [--minutes 30] [--path /v1/alignment] [--version 80f5b087] [--from 2026-10-29T12:01:30Z --to 2026-10-29T12:03:00Z]
 
@@ -45,6 +45,9 @@ for e in inv:
     w = e["$workers"]
     ev = w.get("event") if isinstance(w.get("event"), dict) else {}
     path = urlparse(ev.get("request", {}).get("url", "")).path
+    # one row per BlockStore route, not per block or band: /block/v16/<sha16>/<i> → /block/v16/*
+    if path.startswith(("/block/", "/geoid/")):
+        path = path.rsplit("/", 2)[0] + "/*"
     if a.path and not (path == a.path or (a.entrypoint not in (None, "default") and path.startswith(a.path))):
         continue
     ep = w.get("entrypoint") or "default"
@@ -80,11 +83,21 @@ def pct(v: list, p: float):
     return v[min(len(v) - 1, int(len(v) * p))]
 
 
+P999_MIN_N = 1000  # below this a p999 is the max of a handful: printed as "-" (max is always shown)
+
+
+def p999(v: list):
+    return pct(v, 0.999) if len(v) >= P999_MIN_N else "-"
+
+
 print(
-    f"{'version':9} {'entrypoint':10} {'path':16} {'st':>4} {'n':>5}  {'cpu p50':>7} {'p90':>4} {'p99':>4} {'cpu sum':>8}  {'wall p50':>8} {'p90':>4} {'p99':>4}"
+    f"{'version':9} {'entrypoint':10} {'path':22} {'st':>4} {'n':>5}  {'cpu p50':>7} {'p90':>5} {'p99':>5} {'p999':>5} {'max':>5} {'cpu sum':>8}  {'wall p50':>8} {'p90':>5} {'p99':>5} {'p999':>5} {'max':>5}"
 )
 for (ver, ep, path, st), (cpu, wall) in sorted(rows.items(), key=lambda kv: (kv[0][2][:9], kv[0][0], kv[0][1])):
     print(
-        f"{ver:9} {ep:10} {path[:16]:16} {st!s:>4} {len(cpu):>5}  {pct(cpu, 0.5):>7} {pct(cpu, 0.9):>4} {pct(cpu, 0.99):>4} {sum(cpu):>8}  {pct(wall, 0.5):>8} {pct(wall, 0.9):>4} {pct(wall, 0.99):>4}"
+        f"{ver:9} {ep:10} {path[:22]:22} {st!s:>4} {len(cpu):>5}  {pct(cpu, 0.5):>7} {pct(cpu, 0.9):>5} {pct(cpu, 0.99):>5} {p999(cpu):>5} {max(cpu):>5} {sum(cpu):>8}  {pct(wall, 0.5):>8} {pct(wall, 0.9):>5} {pct(wall, 0.99):>5} {p999(wall):>5} {max(wall):>5}"
     )
-print("(events view caps at 1000 rows per query: narrow --minutes or --path for busy windows)", file=sys.stderr)
+print(
+    f"(p999 only for n >= {P999_MIN_N}; events view caps at 1000 rows per query without --from/--to: use an absolute window for tails)",
+    file=sys.stderr,
+)
