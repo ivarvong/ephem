@@ -105,8 +105,9 @@ export const forwards = (method: string, url: URL) =>
   (method === "GET" || method === "HEAD") && isApi(url) && !live(url)
 
 /** Request headers the front door sends with every forward to the Api. x-ephem-ray joins the Api invocation's log row to
- *  this one; a valid client traceparent (src/clienttrace.ts) is passed on so the Api's root span carries client.trace_id. Cloudflare-Workers-Version-Overrides is passed through (harmless: ctx.exports already runs the caller's
- *  version). Neither is in the cache key (the key is entrypoint + path + query + cf.cacheKey). */
+ *  this one; a valid client traceparent (src/clienttrace.ts) is passed on so the Api's root span carries client.trace_id. Cloudflare-Workers-Version-Overrides is passed through and is what
+ *  pins the Api: a ctx.exports call to a cache-enabled entrypoint picks its version from the deployment + this header, not the
+ *  caller's (measured: right after routing a canary, an old front door forwarding the pin reached the new Api; #15, scripts/deploy.sh serving). Neither is in the cache key (the key is entrypoint + path + query + cf.cacheKey). */
 export const VERSION_OVERRIDES = "cloudflare-workers-version-overrides"
 export const forwardHeaders = (h: Readonly<Record<string, string | undefined>>): Record<string, string> => {
   const out: Record<string, string> = {},

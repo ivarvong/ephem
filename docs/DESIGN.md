@@ -531,9 +531,12 @@ eyeball ─▶ ephem default (cache OFF; always runs: traces, Basin row, request
 ```
 
 Api and BlockStore (src/compute.ts, the lean API router src/router.ts `makeApiHandler`) are cache-enabled entrypoints of
-`ephem` itself, called through `src/loopback.ts` with CACHE_VERSION in every key; crossVersionCache is on. A loopback runs
-the caller's version, so a pinned canary's forwarded MISSes run on the canary (`x-ephem-compute-version` = its own id;
-scripts/smoke.sh `compute` check).
+`ephem` itself, called through `src/loopback.ts` with CACHE_VERSION in every key; crossVersionCache is on. A loopback does not
+inherit the caller's version: the Api invocation picks its version from the deployment plus the
+`Cloudflare-Workers-Version-Overrides` header the front door forwards (src/responses.ts forwardHeaders), so a pinned canary's
+forwarded MISSes run on the canary (`x-ephem-compute-version` = its own id; scripts/smoke.sh `compute` check) once the new
+deployment has reached both hops. Right after a deployment the hops disagree for up to ~9 s, both ways (measured 2026-12-03,
+issue #15), so deploy.sh `serving` waits for forwarded probes that ran on the new version in the front door and the Api.
 
 **Tried and removed: `ephem-compute`**, a separate Worker for Api + BlockStore behind service bindings (git 01e0323;
 served 2026-10-30 19:44Z – 21:37Z). A pre-registered concurrent A/B (S = 02dd1270 + ephem-compute fca6e275 vs E = cc6ddd8e,

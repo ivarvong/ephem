@@ -9,7 +9,7 @@
 #   ephem  gradual: upload a version (cf workers versions create, in parallel with the gate: an uploaded version is in no
 #          deployment, so nothing reaches it), route it 0% next to the current version at 100% only after the gate passed,
 #          smoke it pinned (Cloudflare-Workers-Version-Overrides; x-ephem-version proves which version answered; checks run
-#          concurrently), telemetry gate (early pass), promote to 100%, wait until /healthz answers from it, smoke again.
+#          concurrently), telemetry gate (early pass), promote to 100%, wait until forwarded requests run on it in both hops, smoke again.
 #          Any smoke failure is retried once (only the failed checks, after RETRY_S s); still failing → route 100% back to
 #          the recorded previous version, re-smoke it, exit 1, no tag. The deploy is done (tagged deployed/<ts>) after the
 #          live smoke; a detached live watcher (EPHEM_DEPLOY_LIVE=1, lock .git/ephem-live.lock, log .git/ephem-live/) then
@@ -127,14 +127,26 @@ main() {
     vs=$(python3 -c 'import json,sys; print(json.dumps([{"version_id":a.split(":")[0],"percentage":int(a.split(":")[1])} for a in sys.argv[1:]]))' "$@")
     cfb "$CF_API_S" "cf deployments create $w" workers deployments create --worker "$w" --body "$(python3 -c 'import json,sys; print(json.dumps({"strategy":"percentage","versions":json.loads(sys.argv[1]),"annotations":{"workers/message":sys.argv[2][:100]}}))' "$vs" "$m")" >/dev/null
   }
-  # serving <id> <timeout-s> [pin]: wait until 5 consecutive /healthz answers come from <id> (pinned or not); prints seconds
+  # serving <id> <timeout-s> [pin]: wait until 5 consecutive rounds of 3 concurrent forwarded requests all ran on <id> in both
+  # hops (pinned or not); prints seconds. The probe is a no-store 400 the front door forwards to the Api (x-ephem-cache
+  # BYPASS): x-ephem-version is the front door's version, x-ephem-compute-version the Api's. The Api invocation picks its
+  # version on its own (deployment + the forwarded version-override header), not the caller's: right after a deployment the
+  # two hops disagree for up to ~9 s (both ways: old front → new Api and new front → old Api; measured 2026-12-03, #15),
+  # so /healthz alone (front door only) let the canary smoke start while forwarded MISSes still ran on the previous version.
   serving() {
     local id=$1 to=$2 pin=${3:-} t0 ok=0 v h=()
     [ -n "$pin" ] && h=(-H "cloudflare-workers-version-overrides: ephem=\"$id\"")
+    local probe="$B/v1/day?lat=40.7&lon=-74&date=2026-10-29&tz=America/New_York&serving=1"
+    hop() { curl -s -o /dev/null -D - --max-time 10 ${h[@]+"${h[@]}"} "$probe" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-ephem-version"{f=$2} tolower($1)=="x-ephem-compute-version"{c=$2} END{print f "/" c}'; }
     t0=$(now)
     while :; do
-      v=$(curl -s -o /dev/null -D - --max-time 10 ${h[@]+"${h[@]}"} "$B/healthz" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-ephem-version"{print $2}')
-      if [ "$v" = "$id" ]; then
+      v=$( (
+        hop &
+        hop &
+        hop &
+        wait
+      ) | sort -u)
+      if [ "$v" = "$id/$id" ]; then
         ok=$((ok + 1))
         [ $ok -ge 5 ] && {
           since "$t0"
@@ -183,7 +195,7 @@ main() {
     TR=$(now)
     route ephem "rollback: $1 for ${NEW:0:8} [git $SHA]" "$PREV:100"
     echo "ROLLBACK: deployment back to $PREV created in $(since "$TR")s ($1)"
-    s=$(serving "$PREV" 60) && echo "ROLLBACK: $PREV serving 5 consecutive /healthz ${s}s after the rollback deployment ($(since "$TR")s after the decision)" || echo "ROLLBACK: $PREV still not serving after ${s}s" >&2
+    s=$(serving "$PREV" 60) && echo "ROLLBACK: $PREV serving 5 consecutive forwarded probe rounds ${s}s after the rollback deployment ($(since "$TR")s after the decision)" || echo "ROLLBACK: $PREV still not serving after ${s}s" >&2
     # re-smoke the restored version with the smoke of the commit it was deployed from (the failed commit's own checks may be
     # what failed); falls back to this commit's smoke
     local PREV_SMOKE="$WT/scripts/smoke.sh"
@@ -651,7 +663,7 @@ PY
       echo "CANARY FAILED: a pinned request never reached $NEW in ${s}s; removed it (prod stayed on $PREV)" >&2
       exit 1
     }
-    echo "pinned requests reach $NEW after ${s}s"
+    echo "pinned requests reach $NEW (front door and Api) after ${s}s"
     stage pin_wait
     CS=$(iso_now)
     RUN="c-$SHA-$(date +%s)"
@@ -695,10 +707,10 @@ PY
   fi
   stage promote
   T_PROMOTED=$(now)
-  # Wait for the new version to serve, not a fixed sleep: /healthz from $NEW five times in a row (the old 5 s sleep did not
+  # Wait for the new version to serve, not a fixed sleep: forwarded probes on $NEW in both hops, 5 rounds in a row (the old 5 s sleep did not
   # guarantee it). A version that never serves counts as a failed smoke.
   LIVE_OK=1
-  if s=$(serving "$NEW" 60); then echo "$NEW serving all of 5 consecutive /healthz ${s}s after promotion"; else
+  if s=$(serving "$NEW" 60); then echo "$NEW serving 5 consecutive forwarded probe rounds (front + Api) ${s}s after promotion"; else
     echo "FAIL $NEW not serving after ${s}s"
     LIVE_OK=0
   fi

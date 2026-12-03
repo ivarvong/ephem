@@ -1,5 +1,5 @@
-// The one way to call our own cache-enabled entrypoints (ctx.exports: Api, BlockStore, MetarFeed, same Worker and version as
-// the caller); test/loopback.test.ts fails if any ctx.exports fetch bypasses it (or any service-binding read creeps back:
+// The one way to call our own cache-enabled entrypoints (ctx.exports: Api, BlockStore, MetarFeed, same Worker; the
+// version is the deployment's + the version-override header, not necessarily the caller's: src/responses.ts forwardHeaders); test/loopback.test.ts fails if any ctx.exports fetch bypasses it (or any service-binding read creeps back:
 // the ephem-compute split was measured and removed, DESIGN §12.0).
 // crossVersionCache is on in both Workers, so an entry is shared by every deployed version; the only partition is the
 // cache tag in each key (src/cache-version.ts):
